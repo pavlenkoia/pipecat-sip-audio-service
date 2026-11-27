@@ -3,13 +3,17 @@ type: Note
 title: Граница SIP-транспорта и аудиообработки
 description: Телефонный интерфейс не зависит от выбранной аудиообработки.
 tags: [architecture, sip, pipecat]
-sources: [raw/transport-boundary-excerpt.md, raw/sip-transport-observation.md, raw/asterisk-outbound-observation-2026-11-27.md, raw/fixed-sip-port-decision.md, raw/systemd-user-autostart-2026-11-27.md]
-timestamp: 2026-11-27T12:18:57Z
+sources: [raw/transport-boundary-excerpt.md, raw/sip-transport-observation.md, raw/asterisk-outbound-observation-2026-11-27.md, raw/fixed-sip-port-decision.md, raw/systemd-user-autostart-2026-11-27.md, raw/outbound-cli-decision.md, raw/outbound-recording-correlation.md, raw/outbound-recording-single-call.md]
+timestamp: 2026-11-27T12:34:48Z
 ---
 
 # Граница SIP-транспорта и аудиообработки
 
-Сервис выступает принимающей SIP-стороной. Если разговор инициирован извне, подключение собеседника к сервису всё равно организует АТС: сервис не регистрируется у внешнего сервера, не набирает номера и не управляет АТС.
+Длительно работающий сервис выступает принимающей SIP-стороной. Подключение собеседника организует АТС; отдельный CLI может по явной команде пользователя инициировать исходящий вызов через AMI, не меняя SIP-транспорт или аудиосценарий. [Решение](/raw/outbound-cli-decision.md).
+
+Текущий CLI и SIP-результат не содержат общего идентификатора запроса; выбирать запись по времени небезопасно при наложении вызовов. Возможна передача идентификатора через Asterisk и SIP-заголовок, но применимость способа ещё нужно проверить; изменение Asterisk требует разрешения пользователя. [Ограничение](/raw/outbound-recording-correlation.md).
+
+Пользователь согласовал упрощённый CLI для одного звонка одновременно: путь выбирается по новому каталогу и выводится после формирования результата; при нескольких новых каталогах выбор не выполняется. Это не устраняет риск неправильной атрибуции при нарушении условия единственного вызова. [Согласование](/raw/outbound-recording-single-call.md).
 
 SIP-подключение и жизненный цикл вызова не зависят от логики агента или выбранных моделей. Временный сценарий воспроизведения и записи можно заменить разговорным конвейером Pipecat без изменения внешнего SIP-интерфейса. Это требование к архитектуре, а не утверждение о готовой реализации.
 
@@ -56,3 +60,18 @@ SIP-подключение и жизненный цикл вызова не за
   kind: decision
   summary: Настроен автозапуск через пользовательский systemd и постоянные файлы.
   source: raw/systemd-user-autostart-2026-11-27.md
+
+- time: 2026-11-27T12:25:22Z
+  kind: decision
+  summary: Добавлен отдельный CLI для одного исходящего AMI-вызова по запросу пользователя.
+  source: raw/outbound-cli-decision.md
+
+- time: 2026-11-27T12:31:08Z
+  kind: note
+  summary: Зафиксировано отсутствие надёжной корреляции AMI-запроса и записи SIP-сессии в текущей реализации.
+  source: raw/outbound-recording-correlation.md
+
+- time: 2026-11-27T12:34:48Z
+  kind: decision
+  summary: Согласован вывод пути к записи по новой сессии при отсутствии параллельных вызовов.
+  source: raw/outbound-recording-single-call.md
