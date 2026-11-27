@@ -58,10 +58,13 @@ def test_direct_call_record_replay(tmp_path):
     media = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sip.bind(("127.0.0.1", 0))
     media.bind(("127.0.0.1", 0))
-    # The stock SDK binds an ephemeral port; inspect only the child process.
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as available:
+        available.bind(("127.0.0.1", 0))
+        fixed_port = available.getsockname()[1]
     sip.settimeout(0.25)
     media.settimeout(0.1)
-    process = subprocess.Popen([sys.executable, "-m", "sip_audio_service", "--config", str(config)],
+    process = subprocess.Popen([sys.executable, "-m", "sip_audio_service.fixed_port",
+                                "--config", str(config), "--port", str(fixed_port)],
                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
     try:
         end = time.monotonic() + 10
@@ -75,12 +78,12 @@ def test_direct_call_record_replay(tmp_path):
                 pass
             if process.poll() is not None:
                 raise AssertionError(f"service exited: {output.decode(errors='replace')}")
-            port = _listener_port(process.pid)
-            if port and b"SIP listener started" in output:
+            if b"SIP fixed UDP port" in output:
+                port = fixed_port
                 break
             time.sleep(0.05)
         os.set_blocking(process.stderr.fileno(), True)
-        assert port is not None and b"SIP listener started" in output, "SIP listener not ready"
+        assert port is not None, "fixed SIP listener not ready"
 
         via = f"127.0.0.1:{sip.getsockname()[1]}"
         uri = f"sip:audio@127.0.0.1:{port}"
@@ -325,3 +328,46 @@ def test_direct_call_record_replay(tmp_path):
             process.wait()
         sip.close()
         media.close()
+
+
+def test_fixed_port_survives_restart(tmp_path):
+    prompt = tmp_path / "prompt.wav"
+    with wave.open(str(prompt), "wb") as wav:
+        wav.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+        wav.writeframes(b"\0\0" * 800)
+    config = tmp_path / "service.yaml"
+    config.write_text(
+        f"sip:\n  user: audio\n  host: 127.0.0.1\n  net_interface: 127.0.0.1\n"
+        f"scenario:\n  prompt_file: {prompt}\noutput:\n  directory: {tmp_path / 'calls'}\n"
+    )
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
+        client.bind(("127.0.0.1", 0))
+        client.settimeout(0.1)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as available:
+            available.bind(("127.0.0.1", 0))
+            port = available.getsockname()[1]
+        via = f"127.0.0.1:{client.getsockname()[1]}"
+        for _ in range(2):
+            process = subprocess.Popen(
+                [sys.executable, "-m", "sip_audio_service.fixed_port", "--config", str(config),
+                 "--port", str(port)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            )
+            try:
+                deadline = time.monotonic() + 15
+                response = b""
+                while time.monotonic() < deadline:
+                    assert process.poll() is None, "service exited before SIP became ready"
+                    request = _request("OPTIONS", f"sip:audio@127.0.0.1:{port}", via,
+                                       f"{uuid.uuid4().hex}@127.0.0.1",
+                                       "<sip:audio@127.0.0.1>", 1)
+                    client.sendto(request, ("127.0.0.1", port))
+                    try:
+                        response, _ = client.recvfrom(65535)
+                    except socket.timeout:
+                        continue
+                    if response.startswith(b"SIP/2.0 200"):
+                        break
+                assert response.startswith(b"SIP/2.0 200"), "fixed port did not answer OPTIONS"
+            finally:
+                process.terminate()
+                assert process.wait(timeout=10) == 0

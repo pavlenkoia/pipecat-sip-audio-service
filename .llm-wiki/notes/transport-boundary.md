@@ -3,8 +3,8 @@ type: Note
 title: Граница SIP-транспорта и аудиообработки
 description: Телефонный интерфейс не зависит от выбранной аудиообработки.
 tags: [architecture, sip, pipecat]
-sources: [raw/transport-boundary-excerpt.md, raw/sip-transport-observation.md]
-timestamp: 2026-11-27T11:06:51Z
+sources: [raw/transport-boundary-excerpt.md, raw/sip-transport-observation.md, raw/asterisk-outbound-observation-2026-11-27.md, raw/fixed-sip-port-decision.md, raw/systemd-user-autostart-2026-11-27.md]
+timestamp: 2026-11-27T12:18:57Z
 ---
 
 # Граница SIP-транспорта и аудиообработки
@@ -16,6 +16,12 @@ SIP-подключение и жизненный цикл вызова не за
 По [приоритетной поправке](/sources/spec-amendment.md) используются неизменённые библиотеки и их публичный API; контроль доступа к SIP/RTP обеспечивается закрытой сетью или firewall. Точные SIP-ответы и независимый advertised IP не требуются ценой патчей.
 
 В штатном Pipecat 1.17.0 конструктор `SIPConnection` не открывает настройку локального SIP-порта; без неё baresip выбирает порт автоматически. Локальная проверка двух последовательных вызовов использует тот же порт до остановки процесса. При перезапуске необходимо заново определить порт и при необходимости изменить маршрут вызывающей стороны. Источники: [API Pipecat v1.17.0](https://github.com/pipecat-ai/pipecat/blob/v1.17.0/src/pipecat/transports/sip/connection.py), `tests/test_sip_wire.py`.
+
+При реальном исходящем вызове Asterisk через AMI пользователь подтвердил, что услышал звук Pipecat. На время проверки `socat` перенаправлял UDP-порт маршрута Asterisk на динамический SIP-порт сервиса; после перезапуска адрес назначения перенаправления нужно проверять заново. Результат сервиса сообщает успешное выполнение записи и повтора, но восприятие повтора пользователем отдельно не подтверждено. [Наблюдение](/raw/asterisk-outbound-observation-2026-11-27.md).
+
+Для постоянного входного порта пользователь выбрал управляющий процесс с автоматическим UDP-перенаправлением на динамический порт Pipecat. Требуются Linux `/proc` и `socat`; перенаправление не переписывает SIP-заголовки и не является полноценным SIP-прокси. [Решение](/raw/fixed-sip-port-decision.md).
+
+Для автозапуска на этой машине используется пользовательский systemd unit с включённым linger и повтором запуска при недоступном сетевом адресе. Конфигурация и WAV находятся вне `/tmp`; AMI-доступ хранится отдельно и не инициирует звонки при загрузке. [Схема запуска](/raw/systemd-user-autostart-2026-11-27.md).
 
 Основание: [выдержка](/raw/transport-boundary-excerpt.md) из разделов «Назначение проекта» и «Подключение» [спецификации](/sources/service-spec.md).
 
@@ -35,3 +41,18 @@ SIP-подключение и жизненный цикл вызова не за
   kind: note
   summary: Подтверждены динамический SIP-порт штатного SDK и последовательные локальные вызовы.
   source: raw/sip-transport-observation.md
+
+- time: 2026-11-27T12:09:59Z
+  kind: note
+  summary: Зафиксирована проверка исходящего вызова через Asterisk и UDP-перенаправление.
+  source: raw/asterisk-outbound-observation-2026-11-27.md
+
+- time: 2026-11-27T12:17:14Z
+  kind: decision
+  summary: Для постоянного входного порта выбрано управляемое UDP-перенаправление без патчей SIP-зависимостей.
+  source: raw/fixed-sip-port-decision.md
+
+- time: 2026-11-27T12:18:57Z
+  kind: decision
+  summary: Настроен автозапуск через пользовательский systemd и постоянные файлы.
+  source: raw/systemd-user-autostart-2026-11-27.md
