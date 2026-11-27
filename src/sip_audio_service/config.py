@@ -1,0 +1,153 @@
+"""Load and validate the application's YAML configuration."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import ipaddress
+import math
+from pathlib import Path
+import tempfile
+import wave
+from typing import Any
+
+import yaml
+
+
+@dataclass(frozen=True, slots=True)
+class Settings:
+    """Validated runtime options.
+
+    ``sip_host`` is the SIP domain; ``sip_net_interface`` optionally selects
+    the local address for the public SIP transport (``None`` uses its normal
+    network selection). SIP listen-port selection is not exposed by that
+    transport's supported API.
+    """
+
+    sip_user: str
+    sip_host: str
+    sip_net_interface: str | None
+    prompt_file: Path
+    output_directory: Path
+    record_seconds: float
+    call_timeout_seconds: float
+
+
+def _mapping(value: Any, name: str) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise ValueError(f"{name} must be a YAML mapping")
+    return value
+
+
+def _positive_seconds(value: Any, name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be a positive number")
+    seconds = float(value)
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise ValueError(f"{name} must be a positive finite number")
+    return seconds
+
+
+def _validate_prompt(path: Path) -> None:
+    try:
+        with wave.open(str(path), "rb") as prompt:
+            if (
+                prompt.getnchannels() != 1
+                or prompt.getsampwidth() != 2
+                or prompt.getframerate() != 8000
+                or prompt.getcomptype() != "NONE"
+                or prompt.getnframes() <= 0
+            ):
+                raise ValueError(
+                    f"prompt WAV {path} must be non-empty PCM 16-bit, mono, 8000 Hz"
+                )
+            expected_bytes = (
+                prompt.getnframes() * prompt.getnchannels() * prompt.getsampwidth()
+            )
+            frames = prompt.readframes(prompt.getnframes())
+            if len(frames) != expected_bytes:
+                raise ValueError(f"prompt WAV {path} is truncated")
+    except (OSError, EOFError, wave.Error) as exc:
+        raise ValueError(f"cannot read valid prompt WAV {path}: {exc}") from exc
+
+
+def _validate_output_directory(path: Path) -> None:
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        if not path.is_dir():
+            raise ValueError(f"output.directory {path} is not a directory")
+        # Check actual write access rather than relying on access(2), which can
+        # report writable for privileged processes even when creation fails.
+        with tempfile.NamedTemporaryFile(prefix=".sip-audio-write-check-", dir=path):
+            pass
+    except (OSError, NotADirectoryError) as exc:
+        raise ValueError(f"output.directory {path} is not writable: {exc}") from exc
+
+
+def load_settings(path: str | Path) -> Settings:
+    """Load YAML settings and validate required resources before SIP startup.
+
+    Relative paths are resolved from the current working directory. Missing
+    keys use service defaults. The output directory is created and checked for
+    writability; the prompt must be readable, non-empty 8 kHz mono signed
+    16-bit PCM WAV. Raises ``ValueError`` with a user-facing explanation for
+    invalid YAML/settings/resources.
+    """
+    config_path = Path(path)
+    try:
+        with config_path.open(encoding="utf-8") as config_file:
+            data = yaml.safe_load(config_file)
+    except (OSError, UnicodeError, yaml.YAMLError) as exc:
+        raise ValueError(f"cannot load configuration {config_path}: {exc}") from exc
+
+    root = {} if data is None else _mapping(data, "configuration")
+    sip = _mapping(root.get("sip", {}), "sip")
+    scenario = _mapping(root.get("scenario", {}), "scenario")
+    output = _mapping(root.get("output", {}), "output")
+
+    user = sip.get("user", "audio")
+    host = sip.get("host", "127.0.0.1")
+    net_interface = sip.get("net_interface")
+    if not isinstance(user, str) or not user.strip():
+        raise ValueError("sip.user must be a non-empty string")
+    if not isinstance(host, str) or not host.strip():
+        raise ValueError("sip.host must be a non-empty SIP domain")
+    if net_interface is not None:
+        if not isinstance(net_interface, str):
+            raise ValueError("sip.net_interface must be an IP address or null")
+        try:
+            ipaddress.ip_address(net_interface)
+        except ValueError as exc:
+            raise ValueError(
+                f"sip.net_interface must be a valid IP address, got {net_interface!r}"
+            ) from exc
+
+    prompt_value = scenario.get("prompt_file", "assets/prompt.wav")
+    output_value = output.get("directory", "data/calls")
+    if not isinstance(prompt_value, str) or not prompt_value.strip():
+        raise ValueError("scenario.prompt_file must be a non-empty path")
+    if not isinstance(output_value, str) or not output_value.strip():
+        raise ValueError("output.directory must be a non-empty path")
+    prompt_file = Path(prompt_value)
+    output_directory = Path(output_value)
+    if not prompt_file.is_absolute():
+        prompt_file = Path.cwd() / prompt_file
+    if not output_directory.is_absolute():
+        output_directory = Path.cwd() / output_directory
+
+    settings = Settings(
+        sip_user=user,
+        sip_host=host,
+        sip_net_interface=net_interface,
+        prompt_file=prompt_file,
+        output_directory=output_directory,
+        record_seconds=_positive_seconds(
+            scenario.get("record_seconds", 10), "scenario.record_seconds"
+        ),
+        call_timeout_seconds=_positive_seconds(
+            scenario.get("call_timeout_seconds", 60),
+            "scenario.call_timeout_seconds",
+        ),
+    )
+    _validate_prompt(settings.prompt_file)
+    _validate_output_directory(settings.output_directory)
+    return settings

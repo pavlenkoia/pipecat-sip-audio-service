@@ -1,0 +1,309 @@
+"""Record and replay calls through a long-lived public Pipecat pipeline."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import math
+import time
+import wave
+from pathlib import Path
+from typing import Callable
+
+from pipecat.frames.frames import (
+    EndFrame,
+    InterruptionFrame,
+    InputAudioRawFrame,
+    OutputAudioRawFrame,
+    OutputTransportReadyFrame,
+)
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.worker import PipelineParams, PipelineWorker
+from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
+from pipecat.transports.sip.transport import SIPTransport
+from pipecat.utils.asyncio.task_manager import TaskManager
+from pipecat.workers.base_worker import WorkerParams
+
+_SAMPLE_RATE = 8_000
+_BLOCK_SAMPLES = 160  # 20 ms at 8 kHz.
+_BLOCK_BYTES = _BLOCK_SAMPLES * 2
+_MAX_QUEUED_BLOCKS = 25
+_PIPELINE_FLUSH_TIMEOUT_SECONDS = 5.0
+
+logger = logging.getLogger(__name__)
+
+
+class _WavRecording:
+    """Bounded mono PCM recorder with a close-on-exit WAV header."""
+
+    def __init__(
+        self,
+        path: Path,
+        record_seconds: float,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        if isinstance(record_seconds, bool) or not isinstance(record_seconds, (int, float)):
+            raise ValueError("record_seconds must be a positive finite number")
+        if not math.isfinite(record_seconds) or record_seconds <= 0:
+            raise ValueError("record_seconds must be a positive finite number")
+
+        self.path = path
+        self.record_seconds = float(record_seconds)
+        self.max_samples = math.floor(self.record_seconds * _SAMPLE_RATE)
+        self._clock = clock
+        self._started_at: float | None = None
+        self._written_samples = 0
+        self._file = None
+        self._writer: wave.Wave_write | None = None
+
+    def __enter__(self) -> _WavRecording:
+        if self._writer is not None:
+            raise RuntimeError("recording is already open")
+        self._file = self.path.open("xb")
+        try:
+            self._writer = wave.open(self._file, "wb")
+            self._writer.setnchannels(1)
+            self._writer.setsampwidth(2)
+            self._writer.setframerate(_SAMPLE_RATE)
+            self._started_at = self._clock()
+        except BaseException:
+            self._file.close()
+            self._file = None
+            raise
+        return self
+
+    def write_frame(self, frame: InputAudioRawFrame) -> None:
+        writer = self._writer
+        started_at = self._started_at
+        if writer is None or started_at is None or self._written_samples >= self.max_samples:
+            return
+        now = self._clock()
+        if now < started_at or now >= started_at + self.record_seconds:
+            return
+        if frame.sample_rate != _SAMPLE_RATE or frame.num_channels != 1:
+            raise ValueError("recording input must be 8000 Hz mono PCM")
+        if len(frame.audio) % 2:
+            raise ValueError("recording input contains an incomplete PCM sample")
+
+        samples = min(len(frame.audio) // 2, self.max_samples - self._written_samples)
+        if samples <= 0:
+            return
+        writer.writeframesraw(frame.audio[: samples * 2])
+        self._written_samples += samples
+
+    def close(self) -> None:
+        writer, self._writer = self._writer, None
+        raw_file, self._file = self._file, None
+        try:
+            if writer is not None:
+                writer.close()
+        finally:
+            if raw_file is not None:
+                raw_file.close()
+
+    def __exit__(self, exc_type, exc_value, traceback) -> bool:
+        self.close()
+        return False
+
+
+class _RecordEchoProcessor(FrameProcessor):
+    """Consume incoming audio for the active window and forward all other frames."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.recording: _WavRecording | None = None
+        self.output_ready = asyncio.Event()
+
+    async def process_frame(self, frame, direction: FrameDirection) -> None:
+        await super().process_frame(frame, direction)
+        if direction == FrameDirection.DOWNSTREAM and isinstance(frame, InputAudioRawFrame):
+            if self.recording is not None:
+                self.recording.write_frame(frame)
+            return
+        if direction == FrameDirection.UPSTREAM and isinstance(frame, OutputTransportReadyFrame):
+            self.output_ready.set()
+        await self.push_frame(frame, direction)
+
+
+def _make_signal() -> bytes:
+    """Return a short, click-reduced 440 Hz signal as signed 16-bit PCM."""
+    samples = bytearray()
+    count = _SAMPLE_RATE // 10
+    for index in range(count):
+        envelope = min(1.0, index / 80, (count - index - 1) / 80)
+        sample = int(4_000 * envelope * math.sin(2 * math.pi * 440 * index / _SAMPLE_RATE))
+        samples.extend(sample.to_bytes(2, "little", signed=True))
+    return bytes(samples)
+
+
+async def _flush_output(worker: PipelineWorker, worker_task: asyncio.Task) -> None:
+    """Wait for Pipecat's public pipeline flush probe to pass the output sender."""
+    flush_task = asyncio.create_task(
+        worker.flush_pipeline(timeout=_PIPELINE_FLUSH_TIMEOUT_SECONDS)
+    )
+    try:
+        done, _ = await asyncio.wait(
+            (flush_task, worker_task), return_when=asyncio.FIRST_COMPLETED
+        )
+        if flush_task in done:
+            drained = await flush_task
+            if not drained:
+                raise TimeoutError("Pipecat output pipeline did not drain")
+            if worker_task.done():
+                await worker_task
+                raise RuntimeError("Pipecat pipeline ended before the scenario completed")
+            return
+
+        await worker_task
+        raise RuntimeError("Pipecat pipeline ended before the output drained")
+    finally:
+        if not flush_task.done():
+            flush_task.cancel()
+            await asyncio.gather(flush_task, return_exceptions=True)
+
+
+async def _queue_pcm(
+    worker: PipelineWorker,
+    worker_task: asyncio.Task,
+    pcm: bytes,
+    queued_blocks: int = 0,
+) -> int:
+    if len(pcm) % 2:
+        raise ValueError("playback audio contains an incomplete PCM sample")
+    for offset in range(0, len(pcm), _BLOCK_BYTES):
+        block = pcm[offset : offset + _BLOCK_BYTES]
+        if len(block) < _BLOCK_BYTES:
+            block += bytes(_BLOCK_BYTES - len(block))
+        await worker.queue_frame(
+            OutputAudioRawFrame(audio=block, sample_rate=_SAMPLE_RATE, num_channels=1)
+        )
+        queued_blocks += 1
+        if queued_blocks >= _MAX_QUEUED_BLOCKS:
+            await _flush_output(worker, worker_task)
+            queued_blocks = 0
+    return queued_blocks
+
+
+async def _play_wav(worker: PipelineWorker, worker_task: asyncio.Task, path: Path) -> None:
+    queued_blocks = 0
+    with wave.open(str(path), "rb") as source:
+        if (
+            source.getnchannels() != 1
+            or source.getsampwidth() != 2
+            or source.getframerate() != _SAMPLE_RATE
+            or source.getcomptype() != "NONE"
+        ):
+            raise ValueError(f"{path} must be mono 8000 Hz PCM signed 16-bit WAV")
+        remaining = source.getnframes()
+        if remaining <= 0:
+            raise ValueError(f"{path} contains no audio samples")
+        while remaining:
+            pcm = source.readframes(min(_BLOCK_SAMPLES, remaining))
+            if not pcm or len(pcm) % 2:
+                raise EOFError(f"{path} ended before its declared WAV length")
+            samples_read = len(pcm) // 2
+            if samples_read > remaining:
+                raise ValueError(f"{path} contains more audio than its WAV header declares")
+            remaining -= samples_read
+            queued_blocks = await _queue_pcm(worker, worker_task, pcm, queued_blocks)
+    if queued_blocks:
+        await _flush_output(worker, worker_task)
+
+
+async def _wait_for_output_ready(
+    processor: _RecordEchoProcessor, worker_task: asyncio.Task
+) -> None:
+    ready_task = asyncio.create_task(processor.output_ready.wait())
+    try:
+        done, _ = await asyncio.wait((ready_task, worker_task), return_when=asyncio.FIRST_COMPLETED)
+        if worker_task in done:
+            await worker_task
+            raise RuntimeError("Pipecat pipeline ended before its output became ready")
+        await ready_task
+    finally:
+        if not ready_task.done():
+            ready_task.cancel()
+            await asyncio.gather(ready_task, return_exceptions=True)
+
+
+class RecordEcho:
+    """Keep a Pipecat pipeline available for consecutive, non-overlapping calls."""
+
+    def __init__(self, transport: SIPTransport) -> None:
+        self.processor = _RecordEchoProcessor()
+        manager = TaskManager()
+        self.manager = manager
+        self.worker = PipelineWorker(
+            Pipeline([transport.input(), self.processor, transport.output()]),
+            task_manager=manager, enable_rtvi=False, enable_turn_tracking=False,
+            idle_timeout_secs=None, check_dangling_tasks=False,
+            params=PipelineParams(audio_in_sample_rate=_SAMPLE_RATE, audio_out_sample_rate=_SAMPLE_RATE),
+        )
+        self.worker_task: asyncio.Task | None = None
+
+    async def start(self) -> None:
+        self.worker_task = asyncio.create_task(
+            self.worker.run(WorkerParams(task_manager=self.manager))
+        )
+        await _wait_for_output_ready(self.processor, self.worker_task)
+
+    async def close(self) -> None:
+        if self.worker_task is None:
+            return
+        if not self.worker_task.done():
+            await self.worker.queue_frame(EndFrame())
+        await self.worker_task
+
+    async def run(self, transport: SIPTransport, prompt_file: Path, recording_file: Path,
+                  record_seconds: float, stages: dict[str, str], drain_output) -> None:
+        """Run one call; interruption closes its WAV and clears queued output."""
+        if self.worker_task is None:
+            raise RuntimeError("Pipecat pipeline has not started")
+        worker, worker_task = self.worker, self.worker_task
+        recording = _WavRecording(recording_file, record_seconds)
+        active_stage: str | None = None
+        session_id = recording_file.parent.name
+
+        def stage(name: str, state: str) -> None:
+            stages[name] = state
+            logger.info("session_id=%s stage=%s state=%s", session_id, name, state)
+
+        try:
+            await drain_output()
+            active_stage = "prompt"
+            stage(active_stage, "in_progress")
+            await _play_wav(worker, worker_task, prompt_file)
+            await drain_output()
+            queued_blocks = await _queue_pcm(worker, worker_task, _make_signal())
+            if queued_blocks:
+                await _flush_output(worker, worker_task)
+            await drain_output()
+            stage("prompt", "completed")
+            active_stage = "record"
+            stage(active_stage, "in_progress")
+            with recording:
+                self.processor.recording = recording
+                try:
+                    await asyncio.sleep(record_seconds)
+                finally:
+                    self.processor.recording = None
+            stage("record", "completed")
+            active_stage = "replay"
+            stage(active_stage, "in_progress")
+            with wave.open(str(recording_file), "rb") as recorded:
+                has_audio = recorded.getnframes() > 0
+            if has_audio:
+                await _play_wav(worker, worker_task, recording_file)
+                await drain_output()
+            stage("replay", "completed")
+        except asyncio.CancelledError:
+            if active_stage is not None:
+                stage(active_stage, "interrupted")
+            await worker.queue_frame(InterruptionFrame())
+            raise
+        except Exception:
+            if active_stage is not None:
+                stage(active_stage, "failed")
+            await worker.queue_frame(InterruptionFrame())
+            raise

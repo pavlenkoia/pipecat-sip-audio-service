@@ -1,0 +1,20 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "sip-audio-service"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "pipecat-ai[sip]==1.17.0",
+    "baresip-python==0.6.1",
+    "PyYAML>=6.0.2,<7",
+]
+
+[dependency-groups]
+dev = ["pytest>=8,<10"]
+
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/sip_audio_service"]
