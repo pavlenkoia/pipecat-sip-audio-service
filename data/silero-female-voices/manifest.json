@@ -1,0 +1,188 @@
+{
+  "text": "Здравствуйте! Рада вас слышать. Скажите, вам удобно сейчас говорить? Ждём вас завтра в половине четвёртого.",
+  "stressed_text": "Здр+авствуйте! Р+ада вас сл+ышать. Скаж+ите, вам уд+обно сейч+ас говор+ить? Ждём вас з+автра в полов+ине четвёртого.",
+  "voices": [
+    {
+      "name": "v5_6_ru-baya",
+      "model": "v5_6_ru",
+      "speaker": "baya",
+      "seconds": 7.76,
+      "rate": 24000
+    },
+    {
+      "name": "v5_6_ru-kseniya",
+      "model": "v5_6_ru",
+      "speaker": "kseniya",
+      "seconds": 7.55,
+      "rate": 24000
+    },
+    {
+      "name": "v5_6_ru-xenia",
+      "model": "v5_6_ru",
+      "speaker": "xenia",
+      "seconds": 6.84,
+      "rate": 24000
+    },
+    {
+      "name": "cis-ru_aigul",
+      "model": "cis",
+      "speaker": "ru_aigul",
+      "seconds": 8.95,
+      "rate": 24000
+    },
+    {
+      "name": "cis-ru_albina",
+      "model": "cis",
+      "speaker": "ru_albina",
+      "seconds": 8.07,
+      "rate": 24000
+    },
+    {
+      "name": "cis-ru_alfia",
+      "model": "cis",
+      "speaker": "ru_alfia",
+      "seconds": 6.96,
+      "rate": 24000
+    },
+    {
+      "name": "cis-ru_alfia2",
+      "model": "cis",
+      "speaker": "ru_alfia2",
+      "seconds": 8.32,
+      "rate": 24000
+    },
+    {
+      "name": "cis-ru_ekaterina",
+      "model": "cis",
+      "speaker": "ru_ekaterina",
+      "seconds": 6.21,
+      "rate": 24000
+    },
+    {
+      "name": "cis-ru_vika",
+      "model": "cis",
+      "speaker": "ru_vika",
+      "seconds": 7.75,
+      "rate": 24000
+    },
+    {
+      "name": "cis-ru_karina",
+      "model": "cis",
+      "speaker": "ru_karina",
+      "seconds": 7.45,
+      "rate": 24000
+    },
+    {
+      "name": "cis-ru_kejilgan",
+      "model": "cis",
+      "speaker": "ru_kejilgan",
+      "seconds": 8.12,
+      "rate": 24000
+    },
+    {
+      "name": "cis-ru_kermen",
+      "model": "cis",
+      "speaker": "ru_kermen",
+      "seconds": 6.64,
+      "rate": 24000
+    },
+    {
+      "name": "cis-ru_miyau",
+      "model": "cis",
+      "speaker": "ru_miyau",
+      "seconds": 7.78,
+      "rate": 24000
+    },
+    {
+      "name": "cis-ru_nurgul",
+      "model": "cis",
+      "speaker": "ru_nurgul",
+      "seconds": 11.3,
+      "rate": 24000
+    },
+    {
+      "name": "cis-ru_oksana",
+      "model": "cis",
+      "speaker": "ru_oksana",
+      "seconds": 9.05,
+      "rate": 24000
+    },
+    {
+      "name": "cis-ru_onaoy",
+      "model": "cis",
+      "speaker": "ru_onaoy",
+      "seconds": 9.21,
+      "rate": 24000
+    },
+    {
+      "name": "cis-ru_ramilia",
+      "model": "cis",
+      "speaker": "ru_ramilia",
+      "seconds": 9.69,
+      "rate": 24000
+    },
+    {
+      "name": "cis-ru_saida",
+      "model": "cis",
+      "speaker": "ru_saida",
+      "seconds": 7.33,
+      "rate": 24000
+    },
+    {
+      "name": "cis-ru_sibday",
+      "model": "cis",
+      "speaker": "ru_sibday",
+      "seconds": 9.71,
+      "rate": 24000
+    },
+    {
+      "name": "cis-ru_zara",
+      "model": "cis",
+      "speaker": "ru_zara",
+      "seconds": 7.66,
+      "rate": 24000
+    },
+    {
+      "name": "cis-ru_zhadyra",
+      "model": "cis",
+      "speaker": "ru_zhadyra",
+      "seconds": 7.58,
+      "rate": 24000
+    },
+    {
+      "name": "cis-ru_zhazira",
+      "model": "cis",
+      "speaker": "ru_zhazira",
+      "seconds": 7.25,
+      "rate": 24000
+    },
+    {
+      "name": "cis-ru_zinaida",
+      "model": "cis",
+      "speaker": "ru_zinaida",
+      "seconds": 7.1,
+      "rate": 24000
+    },
+    {
+      "name": "cis-belarusian-experiment-bel_larisa",
+      "model": "cis-belarusian-experiment",
+      "speaker": "bel_larisa",
+      "seconds": 9.44,
+      "rate": 24000
+    },
+    {
+      "name": "v2_irina-v2_irina",
+      "model": "v2_irina",
+      "speaker": null,
+      "seconds": 9.41,
+      "rate": 16000
+    },
+    {
+      "name": "v2_natasha-v2_natasha",
+      "model": "v2_natasha",
+      "speaker": null,
+      "seconds": 7.31,
+      "rate": 16000
+    }
+  ]
+}
