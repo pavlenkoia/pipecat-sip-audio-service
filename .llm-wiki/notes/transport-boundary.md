@@ -3,8 +3,8 @@ type: Note
 title: Граница SIP-транспорта и аудиообработки
 description: Телефонный интерфейс не зависит от выбранной аудиообработки.
 tags: [architecture, sip, pipecat]
-sources: [raw/transport-boundary-excerpt.md, raw/sip-transport-observation.md, raw/asterisk-outbound-observation-2026-11-27.md, raw/fixed-sip-port-decision.md, raw/systemd-user-autostart-2026-11-27.md, raw/outbound-cli-decision.md, raw/outbound-recording-correlation.md, raw/outbound-recording-single-call.md, raw/gigapisar-observation-2026-11-30.md, raw/streaming-stt-options-2026-11-30.md, raw/t-one-deployment-2026-11-30.md, raw/sip-stt-comparison-2026-11-30.md, raw/t-one-endpoint-tuning-2026-11-30.md, raw/pipecat-t-one-live-call-2026-11-30.md, raw/pipecat-hybrid-stt-live-call-2026-11-30.md, raw/local-tts-options-2026-11-30.md]
-timestamp: 2026-11-30T06:19:01Z
+sources: [raw/transport-boundary-excerpt.md, raw/sip-transport-observation.md, raw/asterisk-outbound-observation-2026-11-27.md, raw/fixed-sip-port-decision.md, raw/systemd-user-autostart-2026-11-27.md, raw/outbound-cli-decision.md, raw/outbound-recording-correlation.md, raw/outbound-recording-single-call.md, raw/gigapisar-observation-2026-11-30.md, raw/streaming-stt-options-2026-11-30.md, raw/t-one-deployment-2026-11-30.md, raw/sip-stt-comparison-2026-11-30.md, raw/t-one-endpoint-tuning-2026-11-30.md, raw/pipecat-t-one-live-call-2026-11-30.md, raw/pipecat-hybrid-stt-live-call-2026-11-30.md, raw/local-tts-options-2026-11-30.md, raw/qwen-silero-render-2026-11-30.md]
+timestamp: 2026-11-30T07:01:07Z
 ---
 
 # Граница SIP-транспорта и аудиообработки
@@ -29,7 +29,7 @@ SIP-подключение и жизненный цикл вызова не за
 
 В рабочем гибридном режиме VAD Pipecat задаёт границы реплик для файлового Gigapisar независимо от финализации T-one. Это сохраняет потоковый текст отдельно и даёт финал после паузы, не после всего звонка. На контрольном вызове оба ответа Gigapisar пришли до конца окна, примерно через 0,85 и 0,92 с после оценённого конца речи. Тексты не подменяются автоматически. [Проверка гибридного режима](/raw/pipecat-hybrid-stt-live-call-2026-11-30.md).
 
-Для локального русского TTS на RTX 3050 (8 GiB) кандидат на замер — Qwen3-TTS 0.6B Base с русским голосовым образцом: у готового набора CustomVoice нет носителя русского. Silero `v5_6_ru` даёт 8 кГц напрямую и подходит для сравнения на CPU, но доступные веса некоммерческие; MIT-варианты CIS не расставляют ударения сами. Задержка и потребление VRAM на сервере не измерялись; синтез к SIP не подключён. [Источники и варианты](/raw/local-tts-options-2026-11-30.md).
+Qwen3-TTS 0.6B Base с русскими референсами запустился на RTX 3050 (8 GiB); у готового набора CustomVoice нет носителя русского. В офлайн-прогоне после прогрева медиана полной генерации — 8,68 с у Qwen на GPU и 0,31 с у Silero `v5_6_ru` на CPU. Qwen с обычным PyTorch SDPA на этих фразах медленнее реального времени; потоковую задержку и живой SIP не проверяли. Silero `v5_6_ru` даёт 8 кГц напрямую, но доступные веса некоммерческие; MIT-варианты CIS не расставляют ударения сами. [Прогон](/raw/qwen-silero-render-2026-11-30.md), [обзор вариантов](/raw/local-tts-options-2026-11-30.md).
 
 По [приоритетной поправке](/sources/spec-amendment.md) используются неизменённые библиотеки и их публичный API; контроль доступа к SIP/RTP обеспечивается закрытой сетью или firewall. Точные SIP-ответы и независимый advertised IP не требуются ценой патчей.
 
@@ -129,3 +129,8 @@ SIP-подключение и жизненный цикл вызова не за
   kind: note
   summary: Уточнены ограничения русских голосов, формата и лицензий локальных TTS для RTX 3050; серверный замер не выполнялся.
   source: raw/local-tts-options-2026-11-30.md
+
+- time: 2026-11-30T07:01:07Z
+  kind: note
+  summary: Qwen 0.6B проверен на RTX 3050; штатная офлайн-генерация медленнее реального времени. Собраны дорожки для сравнения с Silero.
+  source: raw/qwen-silero-render-2026-11-30.md

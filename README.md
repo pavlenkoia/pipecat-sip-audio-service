@@ -71,6 +71,19 @@ Silero VAD отделяет реплики по паузе около 640 мс, 
 
 Перезапуск: `ssh tian@192.168.0.30 'sudo systemctl restart t-one-stt.service'`. Остановка и отключение автозапуска: `ssh tian@192.168.0.30 'sudo systemctl disable --now t-one-stt.service'`. [Критерии проверки](docs/acceptance.md#пробный-потоковый-stt).
 
+## Пробный синтез речи: Qwen и Silero
+
+На сервере `192.168.0.30` стенд синтеза находится в `~/.local/share/qwen3-tts/` пользователя `tian`. Qwen3-TTS 0.6B Base использует RTX 3050 (BF16, PyTorch SDPA), Silero `v5_6_ru` — CPU. Это офлайн-прогон: сетевой порт и автозапуск для TTS не настроены, Pipecat не вызывает синтез.
+
+```sh
+ssh tian@192.168.0.30 'cd ~/.local/share/qwen3-tts && venv/bin/python compare.py qwen'
+ssh tian@192.168.0.30 'cd ~/.local/share/qwen3-tts && venv/bin/python compare.py silero'
+mkdir -p data/tts-comparison
+scp 'tian@192.168.0.30:.local/share/qwen3-tts/samples/*' data/tts-comparison/
+```
+
+`samples/` содержит по две WAV-дорожки на голос: оригинал 24 кГц и PCM 8 кГц после G.711 A-law. Это имитация кодека, не запись звонка. В `*-metrics.json` — время полной генерации без загрузки и прогрева, длительность фраз и, для GPU, пик памяти, зарезервированной PyTorch. Время до первого потокового аудиокадра этот прогон не измеряет. [Как сравнивать голоса](docs/acceptance.md#пробный-синтез-речи).
+
 ## Результаты
 
 Для каждого установленного вызова создаётся `output.directory/<UUID>/result.json`. После начала записи рядом сохраняется `input.wav` — PCM signed 16-bit, mono, 8000 Гц. При отбое во время записи сохраняется корректный частичный WAV. При штатном prompt настройка `record_seconds` должна оставаться равной 10; при другой длительности замените инструкцию соответствующим WAV.
