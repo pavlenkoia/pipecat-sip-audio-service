@@ -16,8 +16,8 @@ from sip_audio_service.config import load_settings
 from sip_audio_service.record_echo import RecordEcho
 
 
-@pytest.mark.parametrize("llm_status", [200, 401])
-def test_phone_dialog_uses_history_and_plays_model_replies(tmp_path, monkeypatch, llm_status):
+@pytest.mark.parametrize(("llm_status", "trace_enabled"), [(200, False), (200, True), (401, True)])
+def test_phone_dialog_uses_history_and_plays_model_replies(tmp_path, monkeypatch, llm_status, trace_enabled):
     greeting = "Здравствуйте! Скажите что-нибудь."
     utterances = ["Меня зовут Лена.", "Как меня зовут?"]
     replies = ["Приятно познакомиться.", "Тебя зовут Лена."]
@@ -103,6 +103,9 @@ output:
   directory: {tmp_path / 'calls'}
 """, encoding="utf-8")
             settings = load_settings(yaml)
+            marker = settings.output_directory / ".trace-next-dialog"
+            if trace_enabled:
+                marker.touch()
             transport = SimpleNamespace(input=FrameProcessor, output=FrameProcessor)
             echo = RecordEcho(transport, gigapisar_url=settings.gigapisar_url,
                               silero_prompt=settings.silero_prompt, dialog_llm=settings.dialog_llm)
@@ -151,6 +154,20 @@ output:
             assert result["stages"] == {"prompt": "completed", "dialog": "failed"}
             assert result["error"] == "dialog LLM returned HTTP 401"
             assert audio_out == pcm[:1]
+
+        trace_path = result_path.with_name("dialog_trace.json")
+        assert not marker.exists()
+        if trace_enabled:
+            assert trace_path.stat().st_mode & 0o777 == 0o600
+            turns = json.loads(trace_path.read_text())["turns"]
+            assert [(turn["start_sample"], turn["end_sample"], turn["recognized_text"],
+                     turn["reply_text"], turn["reply_drained"]) for turn in turns] == (
+                [(0, 480, utterances[0], replies[0], True),
+                 (480, 960, utterances[1], replies[1], True), (960, 960, None, None, False)]
+                if llm_status == 200 else [(0, 480, utterances[0], None, False)]
+            )
+        else:
+            assert not trace_path.exists()
 
     asyncio.run(exercise())
 

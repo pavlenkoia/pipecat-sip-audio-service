@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import math
+import os
 import time
 import wave
 from pathlib import Path
@@ -121,6 +123,28 @@ class _WavRecording:
     def __exit__(self, exc_type, exc_value, traceback) -> bool:
         self.close()
         return False
+
+
+def _take_dialog_trace(recording_path: Path) -> list[dict] | None:
+    marker = recording_path.parent.parent / ".trace-next-dialog"
+    try:
+        marker.unlink()
+    except FileNotFoundError:
+        return None
+    except OSError:
+        logger.exception("session_id=%s cannot consume dialog trace marker", recording_path.parent.name)
+        return None
+    return []
+
+
+def _save_dialog_trace(recording_path: Path, turns: list[dict]) -> None:
+    try:
+        fd = os.open(recording_path.with_name("dialog_trace.json"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump({"turns": turns}, stream, ensure_ascii=False, indent=2)
+            stream.write("\n")
+    except OSError:
+        logger.exception("session_id=%s cannot save dialog trace", recording_path.parent.name)
 
 
 class _RecordEchoProcessor(FrameProcessor):
@@ -307,6 +331,7 @@ class RecordEcho:
 
     async def _run_dialog(
         self, recording: _WavRecording, listen_seconds: float, drain_output,
+        trace: list[dict] | None,
     ) -> None:
         assert self.worker_task is not None and self.dialog_llm is not None
         assert self.gigapisar_url is not None and self.silero_prompt is not None
@@ -315,24 +340,43 @@ class RecordEcho:
             conversation = Conversation(self.dialog_llm, http)
             with recording:
                 while True:
+                    turn = None
+                    if trace is not None:
+                        turn = {
+                            "start_sample": recording._written_samples,
+                            "end_sample": None,
+                            "listen_finished": False,
+                            "recognized_text": None,
+                            "reply_text": None,
+                            "reply_drained": False,
+                        }
+                        trace.append(turn)
                     recognition = GigapisarFinals(self.gigapisar_url, None)
                     self.processor.transcriptions = (recognition,)
                     self.processor.recording = recording
                     try:
                         text = await recognition.listen(listen_seconds)
+                        if turn is not None:
+                            turn.update(listen_finished=True, recognized_text=text)
                     finally:
                         self.processor.recording = None
                         self.processor.transcriptions = ()
+                        if turn is not None:
+                            turn["end_sample"] = recording._written_samples
                     if text is None:
                         return
                     reply = (
                         await conversation.reply(text) if text else
                         "Не удалось разобрать. Пожалуйста, повторите."
                     )
+                    if turn is not None:
+                        turn["reply_text"] = reply
                     pcm = await _fetch_silero_prompt(silero_url, reply)
                     if await _queue_pcm(self.worker, self.worker_task, pcm):
                         await _flush_output(self.worker, self.worker_task)
                     await drain_output()
+                    if turn is not None:
+                        turn["reply_drained"] = True
 
     async def run(self, transport: SIPTransport, prompt_file: Path, recording_file: Path,
                   record_seconds: float, stages: dict[str, str], drain_output) -> None:
@@ -346,6 +390,7 @@ class RecordEcho:
         transcriptions: list[_Transcriber] = []
         completed = False
         session_id = recording_file.parent.name
+        trace = _take_dialog_trace(recording_file) if self.dialog_llm is not None else None
 
         def stage(name: str, state: str) -> None:
             stages[name] = state
@@ -369,7 +414,7 @@ class RecordEcho:
                 stage("prompt", "completed")
                 active_stage = "dialog"
                 stage(active_stage, "in_progress")
-                await self._run_dialog(recording, record_seconds, drain_output)
+                await self._run_dialog(recording, record_seconds, drain_output, trace)
                 stage(active_stage, "completed")
                 return
             await drain_output()
@@ -419,5 +464,7 @@ class RecordEcho:
             await worker.queue_frame(InterruptionFrame())
             raise
         finally:
+            if trace is not None:
+                _save_dialog_trace(recording_file, trace)
             if transcriptions:
                 await asyncio.gather(*(item.save(interrupted=not completed) for item in transcriptions))
