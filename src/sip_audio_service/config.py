@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 import yaml
 
-from .dialog import DialogLLMSettings
+from .dialog import DialogLLMSettings, ReminderSettings
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,7 +108,21 @@ def _dialog_settings(value: Any) -> DialogLLMSettings | None:
     key = os.getenv("DIALOG_LLM_API_KEY", "")
     if not key or not key.isascii() or not key.isprintable() or " " in key:
         raise ValueError("set DIALOG_LLM_API_KEY to a valid bearer token to enable the dialog")
-    return DialogLLMSettings(f"{base_url.rstrip('/')}/chat/completions", model, key, effort)
+    reminder = None
+    if dialog.get('reminder') is not None:
+        values = _mapping(dialog['reminder'], 'scenario.dialog_llm.reminder')
+        fields = []
+        for name in ('organization', 'meeting'):
+            text = values.get(name, '' if name == 'organization' else None)
+            if (not isinstance(text, str) or len(text.encode()) > 1024
+                    or (name == 'meeting' and not text.strip())):
+                raise ValueError(f'scenario.dialog_llm.reminder.{name} must be text up to 1024 bytes; meeting must not be empty')
+            fields.append(text.strip())
+        reminder = ReminderSettings(*fields, opening_wait_seconds=_positive_seconds(
+            values.get('opening_wait_seconds', 2.5),
+            'scenario.dialog_llm.reminder.opening_wait_seconds',
+        ))
+    return DialogLLMSettings(f"{base_url.rstrip('/')}/chat/completions", model, key, effort, reminder)
 
 
 def _validate_output_directory(path: Path) -> None:
@@ -167,13 +181,17 @@ def load_settings(path: str | Path) -> Settings:
     gigaam_url = _optional_url(scenario.get('gigaam_url'), 'scenario.gigaam_url', 'ws', 'wss')
     silero_url = _optional_url(scenario.get("silero_url"), "scenario.silero_url", "http", "https")
     prompt_text = scenario.get("prompt_text")
+    dialog_llm = _dialog_settings(scenario.get("dialog_llm"))
+    if dialog_llm is not None and dialog_llm.reminder is not None:
+        if prompt_text is not None:
+            raise ValueError('reminder generates its greeting; remove scenario.prompt_text')
+        prompt_text = dialog_llm.reminder.greeting
     if silero_url is not None or prompt_text is not None:
         if (silero_url is None or not isinstance(prompt_text, str)
                 or not prompt_text.strip() or len(prompt_text.encode()) > 4096):
             raise ValueError(
                 "scenario.silero_url and non-empty scenario.prompt_text (up to 4096 bytes) are required together"
             )
-    dialog_llm = _dialog_settings(scenario.get("dialog_llm"))
     if dialog_llm is not None and (gigaam_url is None or silero_url is None):
         raise ValueError('scenario.dialog_llm requires scenario.gigaam_url, silero_url and prompt_text')
     prompt_value = scenario.get("prompt_file", "assets/prompt.wav")

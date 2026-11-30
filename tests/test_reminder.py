@@ -1,0 +1,192 @@
+import asyncio
+import json
+from types import SimpleNamespace
+
+import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestServer
+from pipecat.processors.frame_processor import FrameProcessor
+
+from sip_audio_service.dialog import Conversation, DialogLLMSettings, ReminderSettings
+from sip_audio_service.reminder import Reminder
+from sip_audio_service.record_echo import RecordEcho, _WavRecording
+from sip_audio_service import record_echo
+
+
+@pytest.mark.parametrize('intent,outcome', [('yes', 'confirmed'), ('no', 'declined'),
+                                          ('wrong_number', 'wrong_number'), ('stop', 'stop')])
+def test_opening_yes_is_not_meeting_confirmation(intent, outcome):
+    async def exercise():
+        class Model:
+            async def classify(self, text):
+                return 'yes' if text == 'да' else intent
+            def commit_reply(self, text): pass
+        reminder = Reminder(ReminderSettings('компании', '1 декабря в 15:00'), Model())
+        greeting = await reminder.reply('да')
+        assert greeting.asks_question and not greeting.terminal
+        assert reminder.result['outcome'] == 'unconfirmed'
+        reminder.delivered(greeting)
+        closing = await reminder.reply('ответ на вопрос')
+        assert closing.terminal
+        assert reminder.result == {'outcome': outcome, 'closing_drained': False}
+        reminder.delivered(closing)
+        assert reminder.result['closing_drained']
+    asyncio.run(exercise())
+
+
+def test_interrupted_question_and_uncertainty_do_not_confirm():
+    async def exercise():
+        class Model:
+            async def classify(self, text): return text
+            def commit_reply(self, text): pass
+        reminder = Reminder(ReminderSettings('компании', '1 декабря в 15:00'), Model())
+        greeting = await reminder.reply(None)
+        assert greeting.text.startswith('Это секретарь компании')
+        interrupted = await reminder.reply('yes')
+        assert interrupted.asks_question and reminder.result['outcome'] == 'unconfirmed'
+        assert interrupted.text == 'Напоминаю о встрече 1 декабря в 15:00. Всё в силе?'
+        repeated = await reminder.reply('unknown')
+        assert repeated.text == interrupted.text
+        reminder.delivered(interrupted)
+        time = await reminder.reply('time')
+        assert '1 декабря в 15:00' in time.text and not time.terminal
+        reminder.delivered(time)
+        unknown = await reminder.reply('unknown')
+        assert unknown.terminal and reminder.result['outcome'] == 'unconfirmed'
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize('first_speech', [False, True])
+@pytest.mark.parametrize('interrupt_closing', [False, True])
+@pytest.mark.parametrize('interrupt_salutation', [False, True])
+def test_reminder_audio_waits_and_closes_after_drain(tmp_path, monkeypatch, first_speech, interrupt_closing, interrupt_salutation):
+    async def exercise():
+        events = asyncio.Queue()
+        ready = asyncio.Event()
+        closing = asyncio.Event()
+        release = asyncio.Event()
+        spoken = []
+        requests = []
+        class Recognition:
+            def __init__(self, *args, **kwargs): ready.set()
+            async def next_event(self): return await events.get()
+            async def close(self): pass
+        monkeypatch.setattr(record_echo, 'GigaAMStream', Recognition)
+        async def synthesize(url, text):
+            spoken.append(text)
+            return b'\1\0' * 160
+        monkeypatch.setattr(record_echo, '_fetch_silero_prompt', synthesize)
+        async def chat(request):
+            body = await request.json()
+            requests.append(body['messages'])
+            text = body['messages'][-1]['content']
+            intent = 'unknown' if text == 'подождите' else 'yes'
+            return web.json_response({'choices': [{'message': {'content': json.dumps({'intent': intent})}}]})
+        class Worker:
+            async def queue_frame(self, frame): pass
+            async def flush_pipeline(self, **kwargs): return True
+        app = web.Application()
+        app.router.add_post('/chat', chat)
+        async with TestServer(app) as server:
+            settings = DialogLLMSettings(str(server.make_url('/chat')), 'model', 'key',
+                                         reminder=ReminderSettings('компании', '1 декабря в 15:00', 0.03))
+            echo = RecordEcho(SimpleNamespace(input=FrameProcessor, output=FrameProcessor),
+                              'ws://unused', ('http://unused', settings.reminder.greeting), settings)
+            echo.worker = Worker()
+            echo.worker_task = asyncio.get_running_loop().create_future()
+            async def speech(text, sample):
+                await events.put(('speech', {'start_sample': sample}))
+                await events.put(('final', {'end_sample': sample + 160, 'text': text}))
+            drains = 0
+            async def drain():
+                nonlocal drains
+                drains += 1
+                if drains == 1 and interrupt_salutation:
+                    await speech('алло', 80)
+                    await asyncio.sleep(0.005)
+                if drains == 2:
+                    asyncio.get_running_loop().call_later(
+                        0.005, lambda: asyncio.create_task(speech('да', 160)))
+                elif drains == 3:
+                    closing.set()
+                    await release.wait()
+            task = asyncio.create_task(echo._run_dialog(
+                _WavRecording(tmp_path / 'input.wav', None), 0.03, drain, [], lambda *args: None))
+            try:
+                await ready.wait()
+                await asyncio.sleep(0)
+                assert spoken == []
+                if first_speech:
+                    await speech('да', 0)
+                await asyncio.wait_for(closing.wait(), 1)
+                assert not task.done()
+                if interrupt_closing:
+                    await speech('подождите', 320)
+                    await asyncio.sleep(0.01)
+                release.set()
+                await asyncio.wait_for(task, 2)
+            finally:
+                release.set()
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+                echo.worker_task.cancel()
+        result = json.loads((tmp_path / 'reminder_result.json').read_text())
+        assert spoken[:2] == ['Здравствуйте!', settings.reminder.greeting.removeprefix('Здравствуйте! ')]
+        assert 'Спасибо за подтверждение' in spoken[2]
+        assert result == {'outcome': 'unconfirmed' if interrupt_closing else 'confirmed',
+                          'closing_drained': True}
+        if interrupt_closing:
+            assert any('встреча остаётся' in text for text in spoken[3:])
+        assert len(requests) == (1 if interrupt_closing else 0)
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize('content', ['not json', '{}', '{"intent":"cancel_everything"}', '[]'])
+def test_invalid_model_intent_fails_without_confirmation(content):
+    async def exercise():
+        class Model(Conversation):
+            async def reply(self, text): return content
+        model = Model(DialogLLMSettings('http://unused', 'model', 'key'), None)
+        with pytest.raises(RuntimeError, match='invalid reminder intent'):
+            await model.classify('Может быть, но ещё не знаю')
+    asyncio.run(exercise())
+
+
+def test_reminder_configuration_builds_greeting(tmp_path, monkeypatch):
+    from sip_audio_service.config import load_settings
+    monkeypatch.setenv('DIALOG_LLM_API_KEY', 'key')
+    config = tmp_path / 'reminder.yaml'
+    config.write_text(f'''
+scenario:
+  gigaam_url: ws://localhost/stt
+  silero_url: http://localhost/tts
+  dialog_llm:
+    base_url: http://localhost/v1
+    model: model
+    reminder:
+      organization: Тиан
+      meeting: завтра в 15 часов
+output:
+  directory: {tmp_path / 'calls'}
+''')
+    settings = load_settings(config)
+    assert settings.silero_prompt[1] == settings.dialog_llm.reminder.greeting
+    assert 'завтра в 15 часов' in settings.silero_prompt[1]
+    assert settings.silero_prompt[1] == (
+        'Здравствуйте! Это секретарь компании Тиан. '
+        'Хотели напомнить вам о встрече завтра в 15 часов. '
+        'Подскажите, пожалуйста, всё остаётся в силе?'
+    )
+    config.write_text(config.read_text().replace(
+        '  gigaam_url:', '  prompt_text: Привет\n  gigaam_url:'))
+    with pytest.raises(ValueError, match='remove scenario.prompt_text'):
+        load_settings(config)
+
+
+@pytest.mark.parametrize('text,intent', [('Да!', 'yes'), ('Нет.', 'no'),
+                                      ('Да нет, не получится', 'no'), ('Алло', 'unknown')])
+def test_clear_reminder_answer_needs_no_model_request(text, intent):
+    async def exercise():
+        model = Conversation(DialogLLMSettings('http://unused', 'model', 'key'), None)
+        assert await model.classify(text) == intent
+    asyncio.run(exercise())

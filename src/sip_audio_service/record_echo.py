@@ -29,6 +29,7 @@ from pipecat.workers.base_worker import WorkerParams
 
 from .dialog import Conversation, DialogLLMSettings
 from .gigaam import GigaAMStream
+from .reminder import Reminder
 
 _Transcriber = GigaAMStream
 
@@ -337,9 +338,12 @@ class RecordEcho:
         recognition = GigaAMStream(self.gigaam_url, None, continuous=True)
         event = asyncio.create_task(recognition.next_event())
         response = None
+        salutation = None
         turn = None
         speaking = False
         prompt = True
+        reminder = None
+        opening = self.dialog_llm.reminder is not None
         deadline = None
         loop = asyncio.get_running_loop()
 
@@ -349,6 +353,8 @@ class RecordEcho:
                 response.cancel()
                 await asyncio.gather(response, return_exceptions=True)
                 response = None
+                if salutation is not None:
+                    await salutation
                 await self.worker.queue_frame(InterruptionFrame())
                 await _flush_output(self.worker, self.worker_task)
                 if turn is not None:
@@ -356,11 +362,28 @@ class RecordEcho:
 
         async with ClientSession(timeout=ClientTimeout(total=20)) as http:
             conversation = Conversation(self.dialog_llm, http)
+            if self.dialog_llm.reminder is not None:
+                reminder = Reminder(self.dialog_llm.reminder, conversation)
+                deadline = loop.time() + self.dialog_llm.reminder.opening_wait_seconds
 
-            async def answer(text: str | None) -> tuple[str | None, str]:
-                reply = greeting if text is None else (
-                    await conversation.reply(text) if text else
-                    "Не удалось разобрать. Пожалуйста, повторите."
+            async def say_salutation() -> None:
+                pcm = await _fetch_silero_prompt(silero_url, 'Здравствуйте!')
+                if await _queue_pcm(self.worker, self.worker_task, pcm):
+                    await _flush_output(self.worker, self.worker_task)
+                await drain_output()
+
+            async def answer(text: str | None):
+                nonlocal salutation
+                if reminder is not None:
+                    if salutation is None:
+                        salutation = asyncio.create_task(say_salutation())
+                    await asyncio.shield(salutation)
+                decision = await reminder.reply(text) if reminder is not None else None
+                reply = decision.text if decision is not None else (
+                    greeting if text is None else (
+                        await conversation.reply(text) if text else
+                        "Не удалось разобрать. Пожалуйста, повторите."
+                    )
                 )
                 if turn is not None:
                     turn['reply_text'] = reply
@@ -370,12 +393,13 @@ class RecordEcho:
                 await drain_output()
                 if turn is not None:
                     turn['reply_drained'] = True
-                return text, reply
+                return text, reply, decision
 
             with recording:
                 self.processor.recording = recording
                 self.processor.transcriptions = (recognition,)
-                response = asyncio.create_task(answer(None))
+                if not opening:
+                    response = asyncio.create_task(answer(None))
                 try:
                     while True:
                         waiters = (event, response) if response is not None else (event,)
@@ -387,13 +411,18 @@ class RecordEcho:
                                 recognition.finish_utterance()
                                 deadline = None
                                 continue
+                            if reminder is not None:
+                                response = asyncio.create_task(answer(None if opening else ''))
+                                opening = False
+                                deadline = None
+                                continue
                             return
                         # Onset wins a race with output completion: never commit stale audio.
                         if event in done:
                             kind, data = event.result()
                             if kind == 'speech':
                                 await stop_response()
-                                if prompt:
+                                if prompt and not opening:
                                     stage('prompt', 'completed')
                                     stage('dialog', 'in_progress')
                                     prompt = False
@@ -410,17 +439,22 @@ class RecordEcho:
                                 deadline = None
                                 turn.update(end_sample=data['end_sample'], listen_finished=True,
                                             recognized_text=data['text'])
+                                opening = False
                                 response = asyncio.create_task(answer(data['text']))
                             event = asyncio.create_task(recognition.next_event())
                         if response is not None and response in done:
-                            text, reply = await response
-                            if text:
+                            text, reply, decision = await response
+                            if reminder is not None:
+                                reminder.delivered(decision)
+                            elif text:
                                 conversation.commit_reply(reply)
                             response = None
                             if prompt:
                                 stage('prompt', 'completed')
                                 stage('dialog', 'in_progress')
                                 prompt = False
+                            if decision is not None and decision.terminal:
+                                return
                             deadline = loop.time() + listen_seconds
                 finally:
                     self.processor.recording = None
@@ -428,11 +462,19 @@ class RecordEcho:
                     event.cancel()
                     if response is not None:
                         response.cancel()
+                    if salutation is not None:
+                        salutation.cancel()
+                        await asyncio.gather(salutation, return_exceptions=True)
                     await asyncio.gather(event, *([response] if response is not None else []),
                                          return_exceptions=True)
                     await recognition.close()
                     if turn is not None and turn['end_sample'] is None:
                         turn['end_sample'] = recording._written_samples
+                    if reminder is not None:
+                        result_path = recording.path.with_name('reminder_result.json')
+                        fd = os.open(result_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+                            json.dump(reminder.result, stream, ensure_ascii=False)
 
     async def run(self, transport: SIPTransport, prompt_file: Path, recording_file: Path,
                   record_seconds: float, stages: dict[str, str], drain_output) -> None:
