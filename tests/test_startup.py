@@ -64,6 +64,8 @@ def test_custom_public_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
         ("sip:\n  net_interface: invalid\n", "sip.net_interface"),
         ("scenario:\n  record_seconds: 0\n", "record_seconds"),
         ("scenario:\n  call_timeout_seconds: .nan\n", "call_timeout_seconds"),
+        ("scenario:\n  silero_url: http://127.0.0.1:28739/synthesize\n", "scenario.prompt_text"),
+        ("scenario:\n  prompt_text: инструкция\n", "scenario.silero_url"),
     ],
 )
 def test_rejects_invalid_config_values(

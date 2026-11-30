@@ -73,7 +73,7 @@ Silero VAD отделяет реплики по паузе около 640 мс, 
 
 ## Пробный синтез речи: Qwen и Silero
 
-На сервере `192.168.0.30` стенд синтеза находится в `~/.local/share/qwen3-tts/` пользователя `tian`. Qwen3-TTS 0.6B Base использует RTX 3050 (BF16, PyTorch SDPA), Silero `v5_6_ru` — CPU. Это офлайн-прогон: сетевой порт и автозапуск для TTS не настроены, Pipecat не вызывает синтез.
+На сервере `192.168.0.30` стенд синтеза находится в `~/.local/share/qwen3-tts/` пользователя `tian`. Qwen3-TTS 0.6B Base использует RTX 3050 (BF16, PyTorch SDPA), Silero `v5_6_ru` — CPU. Команды ниже запускают офлайн-сравнение, отдельно от телефонного сервиса.
 
 ```sh
 ssh tian@192.168.0.30 'cd ~/.local/share/qwen3-tts && venv/bin/python compare.py qwen'
@@ -83,6 +83,31 @@ scp 'tian@192.168.0.30:.local/share/qwen3-tts/samples/*' data/tts-comparison/
 ```
 
 `samples/` содержит по две WAV-дорожки на голос: оригинал 24 кГц и PCM 8 кГц после G.711 A-law. Это имитация кодека, не запись звонка. В `*-metrics.json` — время полной генерации без загрузки и прогрева, длительность фраз и, для GPU, пик памяти, зарезервированной PyTorch. Время до первого потокового аудиокадра этот прогон не измеряет. [Как сравнивать голоса](docs/acceptance.md#пробный-синтез-речи).
+
+### Silero в SIP-звонке
+
+Pipecat отправляет текст инструкции в Silero при каждом установленном звонке. По умолчанию голос `baya`, выход — моно PCM16 LE, 8000 Гц. Полная фраза проигрывается перед сигналом; запись, повтор, T-one и Gigapisar не меняются. Это проверка TTS, не ответ на речь абонента. Веса `v5_6_ru` для этого стенда некоммерческие.
+
+Установка на описанном стенде (модель и PyTorch должны уже находиться в каталоге сравнения):
+
+```sh
+ssh tian@192.168.0.30 'mkdir -p ~/.config/systemd/user'
+scp deploy/silero_tts.py tian@192.168.0.30:.local/share/qwen3-tts/
+scp deploy/silero-tts.service tian@192.168.0.30:.config/systemd/user/
+ssh tian@192.168.0.30 'loginctl enable-linger "$USER" && systemctl --user daemon-reload && systemctl --user enable --now silero-tts.service'
+install -Dm644 deploy/silero-tunnel.service ~/.config/systemd/user/silero-tunnel.service
+systemctl --user daemon-reload
+systemctl --user enable --now silero-tunnel.service
+```
+
+Добавьте оба ключа в `scenario` рабочего YAML и перезапустите `sip-audio.service`:
+
+```yaml
+silero_url: http://127.0.0.1:28739/synthesize
+prompt_text: После сигнала говорите десять секунд. Затем вы услышите свою запись.
+```
+
+HTTP доступен только через loopback и SSH. Запрос передаёт до 4096 байт UTF-8, ответ — `application/octet-stream` с PCM длительностью до 30 с. При ошибке, неверном ответе или тайм-ауте HTTP (5 с) сбоит только текущий вызов на этапе `prompt`; скрытой подмены WAV нет. Удалите оба ключа и перезапустите сервис, чтобы вернуться к `scenario.prompt_file`. [Приёмка](docs/acceptance.md#пробный-синтез-речи).
 
 ## Результаты
 

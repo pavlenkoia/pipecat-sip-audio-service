@@ -7,6 +7,9 @@ sip:
 
 scenario:
   prompt_file: ./assets/prompt.wav
+  # Optional: replace the WAV with a Silero instruction synthesized during each call.
+  # silero_url: http://127.0.0.1:28739/synthesize
+  # prompt_text: После сигнала говорите десять секунд. Затем вы услышите свою запись.
   record_seconds: 10
   call_timeout_seconds: 60
   # Optional: transcribe only the recording window via a private T-one WebSocket.

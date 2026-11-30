@@ -1,0 +1,10 @@
+[Unit]
+Description=SSH tunnel from Pipecat to Silero TTS
+
+[Service]
+ExecStart=/usr/bin/ssh -N -o BatchMode=yes -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=2 -L 127.0.0.1:28739:127.0.0.1:18739 tian@192.168.0.30
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

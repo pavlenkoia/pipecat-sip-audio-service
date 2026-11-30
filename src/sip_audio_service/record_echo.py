@@ -10,6 +10,7 @@ import wave
 from pathlib import Path
 from typing import Callable
 
+from aiohttp import ClientError, ClientSession, ClientTimeout
 from pipecat.frames.frames import (
     EndFrame,
     InterruptionFrame,
@@ -34,6 +35,7 @@ _BLOCK_SAMPLES = 160  # 20 ms at 8 kHz.
 _BLOCK_BYTES = _BLOCK_SAMPLES * 2
 _MAX_QUEUED_BLOCKS = 25
 _PIPELINE_FLUSH_TIMEOUT_SECONDS = 5.0
+_MAX_PROMPT_BYTES = _SAMPLE_RATE * 2 * 30
 
 logger = logging.getLogger(__name__)
 
@@ -222,6 +224,28 @@ async def _play_wav(worker: PipelineWorker, worker_task: asyncio.Task, path: Pat
         await _flush_output(worker, worker_task)
 
 
+async def _fetch_silero_prompt(url: str, text: str) -> bytes:
+    try:
+        async with ClientSession(timeout=ClientTimeout(total=5)) as http:
+            async with http.post(
+                url, data=text.encode(), headers={"Content-Type": "text/plain; charset=utf-8"},
+                allow_redirects=False,
+            ) as response:
+                if response.status != 200 or response.content_type != "application/octet-stream":
+                    raise RuntimeError(f"Silero returned unexpected HTTP response ({response.status})")
+                try:
+                    await response.content.readexactly(_MAX_PROMPT_BYTES + 1)
+                except asyncio.IncompleteReadError as end:
+                    pcm = end.partial
+                else:
+                    raise RuntimeError("Silero prompt exceeds 30 seconds")
+    except (ClientError, TimeoutError) as exc:
+        raise RuntimeError(f"Silero request failed ({type(exc).__name__})") from exc
+    if not pcm or len(pcm) % 2:
+        raise RuntimeError("Silero returned empty or incomplete PCM")
+    return pcm
+
+
 async def _wait_for_output_ready(
     processor: _RecordEchoProcessor, worker_task: asyncio.Task
 ) -> None:
@@ -242,10 +266,12 @@ class RecordEcho:
     """Keep a Pipecat pipeline available for consecutive, non-overlapping calls."""
 
     def __init__(
-        self, transport: SIPTransport, t_one_url: str | None = None, gigapisar_url: str | None = None
+        self, transport: SIPTransport, t_one_url: str | None = None, gigapisar_url: str | None = None,
+        silero_prompt: tuple[str, str] | None = None,
     ) -> None:
         self.t_one_url = t_one_url
         self.gigapisar_url = gigapisar_url
+        self.silero_prompt = silero_prompt
         self.processor = _RecordEchoProcessor()
         manager = TaskManager()
         self.manager = manager
@@ -290,7 +316,15 @@ class RecordEcho:
             await drain_output()
             active_stage = "prompt"
             stage(active_stage, "in_progress")
-            await _play_wav(worker, worker_task, prompt_file)
+            if self.silero_prompt is None:
+                await _play_wav(worker, worker_task, prompt_file)
+            else:
+                started = time.monotonic()
+                pcm = await _fetch_silero_prompt(*self.silero_prompt)
+                logger.info("session_id=%s silero_seconds=%.3f prompt_seconds=%.3f",
+                            session_id, time.monotonic() - started, len(pcm) / (_SAMPLE_RATE * 2))
+                if await _queue_pcm(worker, worker_task, pcm):
+                    await _flush_output(worker, worker_task)
             await drain_output()
             queued_blocks = await _queue_pcm(worker, worker_task, _make_signal())
             if queued_blocks:

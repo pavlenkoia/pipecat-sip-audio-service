@@ -33,6 +33,7 @@ class Settings:
     call_timeout_seconds: float
     t_one_url: str | None = None
     gigapisar_url: str | None = None
+    silero_prompt: tuple[str, str] | None = None
 
 
 def _optional_url(value: Any, name: str, scheme: str, secure: str) -> str | None:
@@ -143,6 +144,14 @@ def load_settings(path: str | Path) -> Settings:
     gigapisar_url = _optional_url(
         scenario.get("gigapisar_url"), "scenario.gigapisar_url", "http", "https"
     )
+    silero_url = _optional_url(scenario.get("silero_url"), "scenario.silero_url", "http", "https")
+    prompt_text = scenario.get("prompt_text")
+    if silero_url is not None or prompt_text is not None:
+        if (silero_url is None or not isinstance(prompt_text, str)
+                or not prompt_text.strip() or len(prompt_text.encode()) > 4096):
+            raise ValueError(
+                "scenario.silero_url and non-empty scenario.prompt_text (up to 4096 bytes) are required together"
+            )
     prompt_value = scenario.get("prompt_file", "assets/prompt.wav")
     output_value = output.get("directory", "data/calls")
     if not isinstance(prompt_value, str) or not prompt_value.strip():
@@ -171,7 +180,9 @@ def load_settings(path: str | Path) -> Settings:
         ),
         t_one_url=t_one_url,
         gigapisar_url=gigapisar_url,
+        silero_prompt=(silero_url, prompt_text) if silero_url is not None else None,
     )
-    _validate_prompt(settings.prompt_file)
+    if settings.silero_prompt is None:
+        _validate_prompt(settings.prompt_file)
     _validate_output_directory(settings.output_directory)
     return settings

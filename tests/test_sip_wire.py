@@ -14,6 +14,7 @@ import threading
 import time
 import uuid
 import wave
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 from websockets.sync.server import serve
@@ -79,20 +80,53 @@ def stt_endpoint():
             thread.join(timeout=2)
 
 
+@pytest.fixture
+def tts_endpoint():
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            if self.path != "/synthesize" or self.rfile.read(
+                int(self.headers["Content-Length"])
+            ) != "Проверка".encode():
+                self.send_error(400)
+                return
+            pcm = struct.pack("<h", -32124) * 800
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(len(pcm)))
+            self.end_headers()
+            self.wfile.write(pcm)
+
+    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield server.server_port
+        finally:
+            server.shutdown()
+            thread.join(timeout=2)
+
+
 def _transcript(results, session_id):
     return json.loads((results / session_id / "transcript.json").read_text())
 
 
-def test_direct_call_record_replay(tmp_path, stt_endpoint):
+@pytest.mark.parametrize("silero", [False, True], ids=["wav", "silero"])
+def test_direct_call_record_replay(tmp_path, stt_endpoint, silero, request):
     stt_port, received = stt_endpoint
     prompt = tmp_path / "prompt.wav"
-    with wave.open(str(prompt), "wb") as wav:
-        wav.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
-        wav.writeframes(b"\0\0" * 800)
+    prompt_config = ""
+    if silero:
+        tts_port = request.getfixturevalue("tts_endpoint")
+        prompt_config = f"  silero_url: http://127.0.0.1:{tts_port}/synthesize\n  prompt_text: Проверка\n"
+    else:
+        with wave.open(str(prompt), "wb") as wav:
+            wav.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+            wav.writeframes(b"\0\0" * 800)
     config = tmp_path / "config.yaml"
     results = tmp_path / "calls"
     config.write_text(f"sip:\n  user: audio\n  host: 127.0.0.1\n  net_interface: 127.0.0.1\n"
                       f"scenario:\n  prompt_file: {prompt}\n  record_seconds: 0.4\n"
+                      f"{prompt_config}"
                       f"  call_timeout_seconds: 15\n  t_one_url: ws://127.0.0.1:{stt_port}\n"
                       f"output:\n  directory: {results}\n")
     sip = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -166,6 +200,7 @@ def test_direct_call_record_replay(tmp_path, stt_endpoint):
         try:
             end = time.monotonic() + 15
             got_audio = False
+            got_silero = False
             got_replay = False
             got_bye = False
             while time.monotonic() < end:
@@ -173,6 +208,8 @@ def test_direct_call_record_replay(tmp_path, stt_endpoint):
                 if media in ready:
                     data, _ = media.recvfrom(65535)
                     got_audio |= len(data) > 12
+                    if not got_replay:
+                        got_silero |= data[12:].count(0x00) > 40
                     got_replay |= data[12:].count(0x80) > 40
                 if sip not in ready:
                     continue
@@ -188,6 +225,8 @@ def test_direct_call_record_replay(tmp_path, stt_endpoint):
                                 + "\r\nContent-Length: 0\r\n\r\n").encode(), peer)
                     break
             assert got_audio, "no outgoing RTP"
+            if silero:
+                assert got_silero, "Silero PCM marker was not sent before the recorded voice"
             assert got_replay, "recorded RTP marker was not replayed before BYE"
             assert got_bye, "service did not end call"
         finally:

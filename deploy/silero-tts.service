@@ -1,0 +1,11 @@
+[Unit]
+Description=Silero TTS on the local HTTP port
+
+[Service]
+WorkingDirectory=%h/.local/share/qwen3-tts
+ExecStart=%h/.local/share/qwen3-tts/venv/bin/python %h/.local/share/qwen3-tts/silero_tts.py %h/.local/share/qwen3-tts/weights/v5_6_ru.pt
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

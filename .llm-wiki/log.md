@@ -1,5 +1,7 @@
 # Log
 
+- 2026-11-30T07:18:55Z — подключён Silero TTS для инструкции и проверен звонок через Asterisk (`raw/pipecat-silero-live-call-2026-11-30.md`).
+
 - 2026-11-30T07:11:04Z — записан отзыв пользователя о прослушивании Qwen и Silero после G.711 (`raw/qwen-silero-listening-2026-11-30.md`).
 
 - 2026-11-30T07:01:07Z — сравнили на сервере Qwen3-TTS на GPU и Silero на CPU; подготовлены дорожки 24 кГц и G.711 (`raw/qwen-silero-render-2026-11-30.md`).
