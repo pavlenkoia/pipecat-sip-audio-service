@@ -24,7 +24,10 @@ from pipecat.transports.sip.transport import SIPTransport
 from pipecat.utils.asyncio.task_manager import TaskManager
 from pipecat.workers.base_worker import WorkerParams
 
+from .gigapisar import GigapisarFinals
 from .t_one import ToneStream
+
+_Transcriber = ToneStream | GigapisarFinals
 
 _SAMPLE_RATE = 8_000
 _BLOCK_SAMPLES = 160  # 20 ms at 8 kHz.
@@ -117,7 +120,7 @@ class _RecordEchoProcessor(FrameProcessor):
     def __init__(self) -> None:
         super().__init__()
         self.recording: _WavRecording | None = None
-        self.transcription: ToneStream | None = None
+        self.transcriptions: tuple[_Transcriber, ...] = ()
         self.output_ready = asyncio.Event()
 
     async def process_frame(self, frame, direction: FrameDirection) -> None:
@@ -125,8 +128,9 @@ class _RecordEchoProcessor(FrameProcessor):
         if direction == FrameDirection.DOWNSTREAM and isinstance(frame, InputAudioRawFrame):
             if self.recording is not None:
                 pcm = self.recording.write_frame(frame)
-                if pcm is not None and self.transcription is not None:
-                    self.transcription.send(pcm)
+                if pcm is not None:
+                    for transcription in self.transcriptions:
+                        transcription.send(pcm)
             return
         if direction == FrameDirection.UPSTREAM and isinstance(frame, OutputTransportReadyFrame):
             self.output_ready.set()
@@ -237,8 +241,11 @@ async def _wait_for_output_ready(
 class RecordEcho:
     """Keep a Pipecat pipeline available for consecutive, non-overlapping calls."""
 
-    def __init__(self, transport: SIPTransport, t_one_url: str | None = None) -> None:
+    def __init__(
+        self, transport: SIPTransport, t_one_url: str | None = None, gigapisar_url: str | None = None
+    ) -> None:
         self.t_one_url = t_one_url
+        self.gigapisar_url = gigapisar_url
         self.processor = _RecordEchoProcessor()
         manager = TaskManager()
         self.manager = manager
@@ -271,7 +278,7 @@ class RecordEcho:
         worker, worker_task = self.worker, self.worker_task
         recording = _WavRecording(recording_file, record_seconds)
         active_stage: str | None = None
-        transcription: ToneStream | None = None
+        transcriptions: list[_Transcriber] = []
         completed = False
         session_id = recording_file.parent.name
 
@@ -294,17 +301,21 @@ class RecordEcho:
             stage(active_stage, "in_progress")
             with recording:
                 if self.t_one_url is not None:
-                    transcription = ToneStream(
+                    transcriptions.append(ToneStream(
                         self.t_one_url, recording_file.with_name("transcript.json"), record_seconds
-                    )
-                self.processor.transcription = transcription
+                    ))
+                if self.gigapisar_url is not None:
+                    transcriptions.append(GigapisarFinals(
+                        self.gigapisar_url, recording_file.with_name("final_transcript.json")
+                    ))
+                self.processor.transcriptions = tuple(transcriptions)
                 self.processor.recording = recording
                 try:
                     await asyncio.sleep(record_seconds)
                 finally:
                     self.processor.recording = None
-                    self.processor.transcription = None
-            if transcription is not None:
+                    self.processor.transcriptions = ()
+            for transcription in transcriptions:
                 transcription.end_input()
             stage("record", "completed")
             active_stage = "replay"
@@ -327,5 +338,5 @@ class RecordEcho:
             await worker.queue_frame(InterruptionFrame())
             raise
         finally:
-            if transcription is not None:
-                await transcription.save(interrupted=not completed)
+            if transcriptions:
+                await asyncio.gather(*(item.save(interrupted=not completed) for item in transcriptions))

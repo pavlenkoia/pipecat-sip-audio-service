@@ -698,6 +698,7 @@ name = "sip-audio-service"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "aiohttp" },
     { name = "baresip-python" },
     { name = "pipecat-ai", extra = ["sip"] },
     { name = "pyyaml" },
@@ -711,6 +712,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "aiohttp", specifier = ">=3.14.5,<4" },
     { name = "baresip-python", specifier = "==0.6.1" },
     { name = "pipecat-ai", extras = ["sip"], specifier = "==1.17.0" },
     { name = "pyyaml", specifier = ">=6.0.2,<7" },

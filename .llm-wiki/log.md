@@ -1,5 +1,7 @@
 # Log
 
+- 2026-11-30T06:09:37Z — включён и проверен гибридный T-one/Gigapisar (`raw/pipecat-hybrid-stt-live-call-2026-11-30.md`).
+
 - 2026-11-30T05:55:28Z — подключён T-one к Pipecat и проверен живой вызов через Asterisk (`raw/pipecat-t-one-live-call-2026-11-30.md`).
 
 - 2026-11-30T05:47:18Z — проверена пауза T-one 0,6 с на тех же SIP-записях (`raw/t-one-endpoint-tuning-2026-11-30.md`).

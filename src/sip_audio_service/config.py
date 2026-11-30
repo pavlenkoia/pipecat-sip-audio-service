@@ -32,6 +32,22 @@ class Settings:
     record_seconds: float
     call_timeout_seconds: float
     t_one_url: str | None = None
+    gigapisar_url: str | None = None
+
+
+def _optional_url(value: Any, name: str, scheme: str, secure: str) -> str | None:
+    if value is None:
+        return None
+    try:
+        if not isinstance(value, str) or any(c.isspace() for c in value):
+            raise ValueError
+        endpoint = urlsplit(value)
+        if (endpoint.scheme not in {scheme, secure} or not endpoint.hostname
+                or endpoint.username is not None or endpoint.fragment or endpoint.port == 0):
+            raise ValueError
+    except ValueError:
+        raise ValueError(f"{name} must be a {scheme}:// or {secure}:// URL without credentials") from None
+    return value
 
 
 def _mapping(value: Any, name: str) -> dict[str, Any]:
@@ -123,19 +139,12 @@ def load_settings(path: str | Path) -> Settings:
                 f"sip.net_interface must be a valid IP address, got {net_interface!r}"
             ) from exc
 
+    t_one_url = _optional_url(scenario.get("t_one_url"), "scenario.t_one_url", "ws", "wss")
+    gigapisar_url = _optional_url(
+        scenario.get("gigapisar_url"), "scenario.gigapisar_url", "http", "https"
+    )
     prompt_value = scenario.get("prompt_file", "assets/prompt.wav")
     output_value = output.get("directory", "data/calls")
-    t_one_url = scenario.get("t_one_url")
-    if t_one_url is not None:
-        try:
-            if not isinstance(t_one_url, str) or any(c.isspace() for c in t_one_url):
-                raise ValueError
-            endpoint = urlsplit(t_one_url)
-            if (endpoint.scheme not in {"ws", "wss"} or not endpoint.hostname
-                    or endpoint.username is not None or endpoint.fragment or endpoint.port == 0):
-                raise ValueError
-        except ValueError:
-            raise ValueError("scenario.t_one_url must be a ws:// or wss:// URL without credentials") from None
     if not isinstance(prompt_value, str) or not prompt_value.strip():
         raise ValueError("scenario.prompt_file must be a non-empty path")
     if not isinstance(output_value, str) or not output_value.strip():
@@ -161,6 +170,7 @@ def load_settings(path: str | Path) -> Settings:
             "scenario.call_timeout_seconds",
         ),
         t_one_url=t_one_url,
+        gigapisar_url=gigapisar_url,
     )
     _validate_prompt(settings.prompt_file)
     _validate_output_directory(settings.output_directory)

@@ -3,8 +3,8 @@ type: Note
 title: Граница SIP-транспорта и аудиообработки
 description: Телефонный интерфейс не зависит от выбранной аудиообработки.
 tags: [architecture, sip, pipecat]
-sources: [raw/transport-boundary-excerpt.md, raw/sip-transport-observation.md, raw/asterisk-outbound-observation-2026-11-27.md, raw/fixed-sip-port-decision.md, raw/systemd-user-autostart-2026-11-27.md, raw/outbound-cli-decision.md, raw/outbound-recording-correlation.md, raw/outbound-recording-single-call.md, raw/gigapisar-observation-2026-11-30.md, raw/streaming-stt-options-2026-11-30.md, raw/t-one-deployment-2026-11-30.md, raw/sip-stt-comparison-2026-11-30.md, raw/t-one-endpoint-tuning-2026-11-30.md, raw/pipecat-t-one-live-call-2026-11-30.md]
-timestamp: 2026-11-30T05:55:28Z
+sources: [raw/transport-boundary-excerpt.md, raw/sip-transport-observation.md, raw/asterisk-outbound-observation-2026-11-27.md, raw/fixed-sip-port-decision.md, raw/systemd-user-autostart-2026-11-27.md, raw/outbound-cli-decision.md, raw/outbound-recording-correlation.md, raw/outbound-recording-single-call.md, raw/gigapisar-observation-2026-11-30.md, raw/streaming-stt-options-2026-11-30.md, raw/t-one-deployment-2026-11-30.md, raw/sip-stt-comparison-2026-11-30.md, raw/t-one-endpoint-tuning-2026-11-30.md, raw/pipecat-t-one-live-call-2026-11-30.md, raw/pipecat-hybrid-stt-live-call-2026-11-30.md]
+timestamp: 2026-11-30T06:09:37Z
 ---
 
 # Граница SIP-транспорта и аудиообработки
@@ -26,6 +26,8 @@ SIP-подключение и жизненный цикл вызова не за
 На сервере оставили паузу T-one 0,6 с (`rule2-min-trailing-silence`). На тех же файлах медиана времени до последнего финала снизилась с 2,004 до 1,406 с. Текст после объединения сегментов не изменился, но один файл получил два финальных сегмента вместо одного. Финал сегмента STT не следует автоматически считать концом хода диалога. [Повторная проверка](/raw/t-one-endpoint-tuning-2026-11-30.md).
 
 В Pipecat включён T-one через loopback SSH-туннель: окно записи передаётся в отдельный WebSocket на вызов, а итоговые сегменты сохраняются вне SIP-результата. Транспорт, запись и повтор не зависят от успешности STT. Живой вызов через Asterisk дал два финальных сегмента до конца окна, WAV и прежний результат сценария. [Проверка интеграции](/raw/pipecat-t-one-live-call-2026-11-30.md).
+
+В рабочем гибридном режиме VAD Pipecat задаёт границы реплик для файлового Gigapisar независимо от финализации T-one. Это сохраняет потоковый текст отдельно и даёт финал после паузы, не после всего звонка. На контрольном вызове оба ответа Gigapisar пришли до конца окна, примерно через 0,85 и 0,92 с после оценённого конца речи. Тексты не подменяются автоматически. [Проверка гибридного режима](/raw/pipecat-hybrid-stt-live-call-2026-11-30.md).
 
 По [приоритетной поправке](/sources/spec-amendment.md) используются неизменённые библиотеки и их публичный API; контроль доступа к SIP/RTP обеспечивается закрытой сетью или firewall. Точные SIP-ответы и независимый advertised IP не требуются ценой патчей.
 
@@ -115,3 +117,8 @@ SIP-подключение и жизненный цикл вызова не за
   kind: decision
   summary: T-one подключён параллельно WAV-записи без изменения контракта SIP; подтверждён живой вызов через Asterisk.
   source: raw/pipecat-t-one-live-call-2026-11-30.md
+
+- time: 2026-11-30T06:09:37Z
+  kind: decision
+  summary: Финальный Gigapisar использует границы VAD, а не финалы T-one; проверено на живом вызове.
+  source: raw/pipecat-hybrid-stt-live-call-2026-11-30.md

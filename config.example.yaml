@@ -11,6 +11,8 @@ scenario:
   call_timeout_seconds: 60
   # Optional: transcribe only the recording window via a private T-one WebSocket.
   t_one_url: null
+  # Optional: send each VAD-delimited utterance to a private HTTP transcription endpoint.
+  gigapisar_url: null
 
 output:
   directory: ./data/calls
