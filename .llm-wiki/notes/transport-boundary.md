@@ -3,8 +3,8 @@ type: Note
 title: Граница SIP-транспорта и аудиообработки
 description: Телефонный интерфейс не зависит от выбранной аудиообработки.
 tags: [architecture, sip, pipecat]
-sources: [raw/transport-boundary-excerpt.md, raw/sip-transport-observation.md, raw/asterisk-outbound-observation-2026-11-27.md, raw/fixed-sip-port-decision.md, raw/systemd-user-autostart-2026-11-27.md, raw/outbound-cli-decision.md, raw/outbound-recording-correlation.md, raw/outbound-recording-single-call.md, raw/gigapisar-observation-2026-11-30.md]
-timestamp: 2026-11-30T05:00:24Z
+sources: [raw/transport-boundary-excerpt.md, raw/sip-transport-observation.md, raw/asterisk-outbound-observation-2026-11-27.md, raw/fixed-sip-port-decision.md, raw/systemd-user-autostart-2026-11-27.md, raw/outbound-cli-decision.md, raw/outbound-recording-correlation.md, raw/outbound-recording-single-call.md, raw/gigapisar-observation-2026-11-30.md, raw/streaming-stt-options-2026-11-30.md]
+timestamp: 2026-11-30T05:23:14Z
 ---
 
 # Граница SIP-транспорта и аудиообработки
@@ -18,6 +18,8 @@ timestamp: 2026-11-30T05:00:24Z
 SIP-подключение и жизненный цикл вызова не зависят от логики агента или выбранных моделей. Временный сценарий воспроизведения и записи можно заменить разговорным конвейером Pipecat без изменения внешнего SIP-интерфейса. Это требование к архитектуре, а не утверждение о готовой реализации.
 
 Установленный Gigapisar — кандидат для распознавания завершённых реплик или записей, не потоковый STT: принимает целый WAV и возвращает только итоговый текст, запросы к модели выполняются последовательно. Телефонный WAV 8 кГц принимается без предварительного ресемплинга на стороне Pipecat; качество на живой речи и авторизованный доступ через nginx не подтверждены. [Проверка](/raw/gigapisar-observation-2026-11-30.md).
+
+Для русского SIP-аудио 8 кГц первый кандидат на локальную проверку — T-one с потоковым WebSocket sherpa-onnx на CPU. Штатная библиотека T-one обрабатывает поток, но отдаёт завершённые фразы; при оценке промежуточных результатов важно проверять конкретный серверный API. Для сравнения — GigaAM-v4 RNNT с отдельным потоковым API, не установленный Gigapisar на v3. Ни один из кандидатов на сервере не измерялся. [Источники и ресурсы сервера](/raw/streaming-stt-options-2026-11-30.md).
 
 По [приоритетной поправке](/sources/spec-amendment.md) используются неизменённые библиотеки и их публичный API; контроль доступа к SIP/RTP обеспечивается закрытой сетью или firewall. Точные SIP-ответы и независимый advertised IP не требуются ценой патчей.
 
@@ -82,3 +84,8 @@ SIP-подключение и жизненный цикл вызова не за
   kind: note
   summary: Проверен файловый контракт Gigapisar и приём телефонного WAV; потокового API нет.
   source: raw/gigapisar-observation-2026-11-30.md
+
+- time: 2026-11-30T05:23:14Z
+  kind: note
+  summary: Сопоставлены потоковые API локальных кандидатов и ресурсы сервера; пригодность по задержке и качеству требует пробы.
+  source: raw/streaming-stt-options-2026-11-30.md

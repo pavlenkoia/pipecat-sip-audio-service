@@ -1,0 +1,6 @@
+# Варианты потокового STT для русской телефонии
+
+- Сервер `192.168.0.30`: `lscpu`, `free -h`, `nvidia-smi` показали Ryzen 5 PRO 4650GE (6 ядер / 12 потоков), 15 GiB RAM (12 GiB доступно при проверке), RTX 3050 с 8 GiB VRAM. `docker inspect` не показал GPU DeviceRequests у `whisper-api`. Производительность кандидатов на сервере не измерялась.
+- [T-one](https://github.com/voicekit-team/T-one) обрабатывает русское телефонное аудио порциями 300 мс; штатный `StreamingCTCPipeline.forward` возвращает завершённые фразы, а не непрерывно обновляемый текст. Для демо рекомендованы 4 ядра и 8 GB RAM.
+- [T-one для sherpa-onnx](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/online-ctc/t-one-ctc-models.html) принимает 8 кГц, документация показывает CPU-декодирование. У sherpa-onnx есть [потоковый WebSocket-сервер](https://k2-fsa.github.io/sherpa/onnx/websocket/online-websocket.html). Конфигурация и декодирование sherpa не тождественны исходному T-one с KenLM.
+- [GigaAM-v4](https://github.com/salute-developers/GigaAM/blob/main/README_ru.md) — отдельная от установленного GigaAM-v3 модель. `v4_rnnt` поддерживает `transcribe_partial` и `flush`, будущий контекст 160/320/640 мс и потоковый экспорт ONNX. Это API модели, а не замена HTTP-эндпоинта Gigapisar.
