@@ -3,8 +3,8 @@ type: Note
 title: Граница SIP-транспорта и аудиообработки
 description: Телефонный интерфейс не зависит от выбранной аудиообработки.
 tags: [architecture, sip, pipecat]
-sources: [raw/transport-boundary-excerpt.md, raw/sip-transport-observation.md, raw/asterisk-outbound-observation-2026-11-27.md, raw/fixed-sip-port-decision.md, raw/systemd-user-autostart-2026-11-27.md, raw/outbound-cli-decision.md, raw/outbound-recording-correlation.md, raw/outbound-recording-single-call.md]
-timestamp: 2026-11-27T12:34:48Z
+sources: [raw/transport-boundary-excerpt.md, raw/sip-transport-observation.md, raw/asterisk-outbound-observation-2026-11-27.md, raw/fixed-sip-port-decision.md, raw/systemd-user-autostart-2026-11-27.md, raw/outbound-cli-decision.md, raw/outbound-recording-correlation.md, raw/outbound-recording-single-call.md, raw/gigapisar-observation-2026-11-30.md]
+timestamp: 2026-11-30T05:00:24Z
 ---
 
 # Граница SIP-транспорта и аудиообработки
@@ -16,6 +16,8 @@ timestamp: 2026-11-27T12:34:48Z
 Пользователь согласовал упрощённый CLI для одного звонка одновременно: путь выбирается по новому каталогу и выводится после формирования результата; при нескольких новых каталогах выбор не выполняется. Это не устраняет риск неправильной атрибуции при нарушении условия единственного вызова. [Согласование](/raw/outbound-recording-single-call.md).
 
 SIP-подключение и жизненный цикл вызова не зависят от логики агента или выбранных моделей. Временный сценарий воспроизведения и записи можно заменить разговорным конвейером Pipecat без изменения внешнего SIP-интерфейса. Это требование к архитектуре, а не утверждение о готовой реализации.
+
+Установленный Gigapisar — кандидат для распознавания завершённых реплик или записей, не потоковый STT: принимает целый WAV и возвращает только итоговый текст, запросы к модели выполняются последовательно. Телефонный WAV 8 кГц принимается без предварительного ресемплинга на стороне Pipecat; качество на живой речи и авторизованный доступ через nginx не подтверждены. [Проверка](/raw/gigapisar-observation-2026-11-30.md).
 
 По [приоритетной поправке](/sources/spec-amendment.md) используются неизменённые библиотеки и их публичный API; контроль доступа к SIP/RTP обеспечивается закрытой сетью или firewall. Точные SIP-ответы и независимый advertised IP не требуются ценой патчей.
 
@@ -75,3 +77,8 @@ SIP-подключение и жизненный цикл вызова не за
   kind: decision
   summary: Согласован вывод пути к записи по новой сессии при отсутствии параллельных вызовов.
   source: raw/outbound-recording-single-call.md
+
+- time: 2026-11-30T05:00:24Z
+  kind: note
+  summary: Проверен файловый контракт Gigapisar и приём телефонного WAV; потокового API нет.
+  source: raw/gigapisar-observation-2026-11-30.md
