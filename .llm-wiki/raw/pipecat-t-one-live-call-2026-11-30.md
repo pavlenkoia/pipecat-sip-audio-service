@@ -1,0 +1,8 @@
+# Подключение потокового T-one к Pipecat
+
+Источники: `src/sip_audio_service/record_echo.py`, `src/sip_audio_service/t_one.py`, `docs/pipecat-spec-amendment.md`, `tests/test_sip_wire.py`, вывод `call` и артефакты живого тестового вызова через Asterisk. Номер, аудио и текст звонка в wiki не сохранены.
+
+- STT опционален (`scenario.t_one_url`). Один WebSocket на окно записи; в него идут только кадры, уже принятые WAV-рекордером, через ограниченную очередь без ожидания сети на пути SIP-аудио. Подсказка и повтор в поток не попадают. Финальные сегменты и время прихода хранятся отдельно от результата SIP, в файле `transcript.json` с правами `0600`. Сбой STT не отменяет запись и повтор, финальный сегмент не считается концом хода диалога.
+- Рабочий `sip-audio.service` использует SSH-туннель `t-one-tunnel.service` на loopback `127.0.0.1:28738` к `192.168.0.30:18738` (loopback сервера); прямой LAN-доступ к STT не открывался. Оба пользовательских unit активны, SIP OPTIONS вернул 200, WebSocket ответил `Done!`.
+- Локальная проверка `uv run --locked pytest -q tests/test_sip_wire.py::test_direct_call_record_replay tests/test_record_echo.py tests/test_startup.py`: 15 passed. SIP-тест сопоставил байты WAV с потоком float32, проверил завершение, отказ STT, отбой и следующий вызов.
+- Живой вызов: Asterisk сообщил об успешном Originate, `result.json` — `completed/scenario_complete`, все этапы завершены. `input.wav` — 10,0 с, моно PCM16 8 кГц. `transcript.json` — `completed`, первый промежуточный результат на 3,331 с, два финальных сегмента на 7,227 и 9,926 с от начала окна, то есть до конца записи. Точность по ручному эталону не оценивалась; воспроизведение у абонента отдельно не подтверждалось.

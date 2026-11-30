@@ -1,5 +1,7 @@
 """Loopback-only SIP/RTP smoke test against the real service process."""
 
+from itertools import count
+from queue import Queue
 import json
 import os
 from pathlib import Path
@@ -12,6 +14,9 @@ import threading
 import time
 import uuid
 import wave
+
+import pytest
+from websockets.sync.server import serve
 
 
 def _request(method, uri, via, call_id, to, cseq, body=""):
@@ -44,7 +49,42 @@ def _listener_port(pid):
 
 
 
-def test_direct_call_record_replay(tmp_path):
+@pytest.fixture
+def stt_endpoint():
+    received = Queue()
+    calls = count()
+
+    def recognize(socket):
+        if next(calls) == 1:
+            socket.close(code=1011)
+            return
+        frames = bytearray()
+        for message in socket:
+            if message == "Done":
+                received.put(bytes(frames))
+                socket.send(json.dumps({"text": "готово", "is_final": True}))
+                socket.send("Done!")
+                return
+            if not frames:
+                socket.send(json.dumps({"text": "го", "is_final": False}))
+            frames.extend(message)
+
+    with serve(recognize, "127.0.0.1", 0) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield server.socket.getsockname()[1], received
+        finally:
+            server.shutdown()
+            thread.join(timeout=2)
+
+
+def _transcript(results, session_id):
+    return json.loads((results / session_id / "transcript.json").read_text())
+
+
+def test_direct_call_record_replay(tmp_path, stt_endpoint):
+    stt_port, received = stt_endpoint
     prompt = tmp_path / "prompt.wav"
     with wave.open(str(prompt), "wb") as wav:
         wav.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
@@ -53,7 +93,8 @@ def test_direct_call_record_replay(tmp_path):
     results = tmp_path / "calls"
     config.write_text(f"sip:\n  user: audio\n  host: 127.0.0.1\n  net_interface: 127.0.0.1\n"
                       f"scenario:\n  prompt_file: {prompt}\n  record_seconds: 0.4\n"
-                      f"  call_timeout_seconds: 15\noutput:\n  directory: {results}\n")
+                      f"  call_timeout_seconds: 15\n  t_one_url: ws://127.0.0.1:{stt_port}\n"
+                      f"output:\n  directory: {results}\n")
     sip = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     media = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sip.bind(("127.0.0.1", 0))
@@ -160,6 +201,14 @@ def test_direct_call_record_replay(tmp_path):
         assert result["status"] == "completed", result
         with wave.open(str(result_path.parent / "input.wav"), "rb") as wav:
             assert wav.getframerate() == 8000 and wav.getnframes() > 0
+            pcm = wav.readframes(wav.getnframes())
+        expected = b"".join(struct.pack("<f", sample / 32768)
+                            for (sample,) in struct.iter_unpack("<h", pcm))
+        assert received.get(timeout=1) == expected
+        transcript = _transcript(results, result["session_id"])
+        assert transcript["status"] == "completed"
+        assert [segment["text"] for segment in transcript["segments"]] == ["готово"]
+        assert 0 <= transcript["first_partial_after_seconds"] <= transcript["segments"][0]["received_after_seconds"]
 
         # A second dialog reaches the same listener without a process restart.
         time.sleep(0.2)
@@ -217,6 +266,8 @@ def test_direct_call_record_replay(tmp_path):
         final_results = [json.loads(path.read_text()) for path in results.glob("*/result.json")]
         assert len(final_results) == 2
         assert {item["status"] for item in final_results} == {"completed"}
+        second = next(item for item in final_results if item["sip_call_id"] == call_id)
+        assert _transcript(results, second["session_id"])["status"] == "failed"
         time.sleep(0.2)
         call_id = f"{uuid.uuid4().hex}@127.0.0.1"
         to = "<sip:audio@127.0.0.1>"
@@ -259,6 +310,7 @@ def test_direct_call_record_replay(tmp_path):
         assert interrupted["end_reason"] == "remote_hangup"
         assert interrupted["recording_path"] == "input.wav"
         assert 0 < interrupted["recording_duration_seconds"] < 0.4
+        assert _transcript(results, interrupted["session_id"])["status"] == "interrupted"
 
         # The listener and pipeline must recover after the interrupted call.
         time.sleep(0.2)
@@ -316,6 +368,7 @@ def test_direct_call_record_replay(tmp_path):
         final_results = [json.loads(path.read_text()) for path in results.glob("*/result.json")]
         after = next(item for item in final_results if item["sip_call_id"] == call_id)
         assert after["status"] == "completed"
+        assert _transcript(results, after["session_id"])["status"] == "completed"
         process.terminate()
         assert process.wait(timeout=5) == 0, process.stderr.read()
         assert len({item["session_id"] for item in final_results}) == 4

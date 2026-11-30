@@ -24,6 +24,8 @@ from pipecat.transports.sip.transport import SIPTransport
 from pipecat.utils.asyncio.task_manager import TaskManager
 from pipecat.workers.base_worker import WorkerParams
 
+from .t_one import ToneStream
+
 _SAMPLE_RATE = 8_000
 _BLOCK_SAMPLES = 160  # 20 ms at 8 kHz.
 _BLOCK_BYTES = _BLOCK_SAMPLES * 2
@@ -73,14 +75,14 @@ class _WavRecording:
             raise
         return self
 
-    def write_frame(self, frame: InputAudioRawFrame) -> None:
+    def write_frame(self, frame: InputAudioRawFrame) -> bytes | None:
         writer = self._writer
         started_at = self._started_at
         if writer is None or started_at is None or self._written_samples >= self.max_samples:
-            return
+            return None
         now = self._clock()
         if now < started_at or now >= started_at + self.record_seconds:
-            return
+            return None
         if frame.sample_rate != _SAMPLE_RATE or frame.num_channels != 1:
             raise ValueError("recording input must be 8000 Hz mono PCM")
         if len(frame.audio) % 2:
@@ -88,9 +90,11 @@ class _WavRecording:
 
         samples = min(len(frame.audio) // 2, self.max_samples - self._written_samples)
         if samples <= 0:
-            return
-        writer.writeframesraw(frame.audio[: samples * 2])
+            return None
+        pcm = frame.audio[: samples * 2]
+        writer.writeframesraw(pcm)
         self._written_samples += samples
+        return pcm
 
     def close(self) -> None:
         writer, self._writer = self._writer, None
@@ -113,13 +117,16 @@ class _RecordEchoProcessor(FrameProcessor):
     def __init__(self) -> None:
         super().__init__()
         self.recording: _WavRecording | None = None
+        self.transcription: ToneStream | None = None
         self.output_ready = asyncio.Event()
 
     async def process_frame(self, frame, direction: FrameDirection) -> None:
         await super().process_frame(frame, direction)
         if direction == FrameDirection.DOWNSTREAM and isinstance(frame, InputAudioRawFrame):
             if self.recording is not None:
-                self.recording.write_frame(frame)
+                pcm = self.recording.write_frame(frame)
+                if pcm is not None and self.transcription is not None:
+                    self.transcription.send(pcm)
             return
         if direction == FrameDirection.UPSTREAM and isinstance(frame, OutputTransportReadyFrame):
             self.output_ready.set()
@@ -230,7 +237,8 @@ async def _wait_for_output_ready(
 class RecordEcho:
     """Keep a Pipecat pipeline available for consecutive, non-overlapping calls."""
 
-    def __init__(self, transport: SIPTransport) -> None:
+    def __init__(self, transport: SIPTransport, t_one_url: str | None = None) -> None:
+        self.t_one_url = t_one_url
         self.processor = _RecordEchoProcessor()
         manager = TaskManager()
         self.manager = manager
@@ -263,6 +271,8 @@ class RecordEcho:
         worker, worker_task = self.worker, self.worker_task
         recording = _WavRecording(recording_file, record_seconds)
         active_stage: str | None = None
+        transcription: ToneStream | None = None
+        completed = False
         session_id = recording_file.parent.name
 
         def stage(name: str, state: str) -> None:
@@ -283,11 +293,19 @@ class RecordEcho:
             active_stage = "record"
             stage(active_stage, "in_progress")
             with recording:
+                if self.t_one_url is not None:
+                    transcription = ToneStream(
+                        self.t_one_url, recording_file.with_name("transcript.json"), record_seconds
+                    )
+                self.processor.transcription = transcription
                 self.processor.recording = recording
                 try:
                     await asyncio.sleep(record_seconds)
                 finally:
                     self.processor.recording = None
+                    self.processor.transcription = None
+            if transcription is not None:
+                transcription.end_input()
             stage("record", "completed")
             active_stage = "replay"
             stage(active_stage, "in_progress")
@@ -297,6 +315,7 @@ class RecordEcho:
                 await _play_wav(worker, worker_task, recording_file)
                 await drain_output()
             stage("replay", "completed")
+            completed = True
         except asyncio.CancelledError:
             if active_stage is not None:
                 stage(active_stage, "interrupted")
@@ -307,3 +326,6 @@ class RecordEcho:
                 stage(active_stage, "failed")
             await worker.queue_frame(InterruptionFrame())
             raise
+        finally:
+            if transcription is not None:
+                await transcription.save(interrupted=not completed)

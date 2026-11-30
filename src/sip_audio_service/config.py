@@ -9,6 +9,7 @@ from pathlib import Path
 import tempfile
 import wave
 from typing import Any
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -30,6 +31,7 @@ class Settings:
     output_directory: Path
     record_seconds: float
     call_timeout_seconds: float
+    t_one_url: str | None = None
 
 
 def _mapping(value: Any, name: str) -> dict[str, Any]:
@@ -123,6 +125,17 @@ def load_settings(path: str | Path) -> Settings:
 
     prompt_value = scenario.get("prompt_file", "assets/prompt.wav")
     output_value = output.get("directory", "data/calls")
+    t_one_url = scenario.get("t_one_url")
+    if t_one_url is not None:
+        try:
+            if not isinstance(t_one_url, str) or any(c.isspace() for c in t_one_url):
+                raise ValueError
+            endpoint = urlsplit(t_one_url)
+            if (endpoint.scheme not in {"ws", "wss"} or not endpoint.hostname
+                    or endpoint.username is not None or endpoint.fragment or endpoint.port == 0):
+                raise ValueError
+        except ValueError:
+            raise ValueError("scenario.t_one_url must be a ws:// or wss:// URL without credentials") from None
     if not isinstance(prompt_value, str) or not prompt_value.strip():
         raise ValueError("scenario.prompt_file must be a non-empty path")
     if not isinstance(output_value, str) or not output_value.strip():
@@ -147,6 +160,7 @@ def load_settings(path: str | Path) -> Settings:
             scenario.get("call_timeout_seconds", 60),
             "scenario.call_timeout_seconds",
         ),
+        t_one_url=t_one_url,
     )
     _validate_prompt(settings.prompt_file)
     _validate_output_directory(settings.output_directory)

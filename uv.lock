@@ -701,6 +701,7 @@ dependencies = [
     { name = "baresip-python" },
     { name = "pipecat-ai", extra = ["sip"] },
     { name = "pyyaml" },
+    { name = "websockets" },
 ]
 
 [package.dev-dependencies]
@@ -713,6 +714,7 @@ requires-dist = [
     { name = "baresip-python", specifier = "==0.6.1" },
     { name = "pipecat-ai", extras = ["sip"], specifier = "==1.17.0" },
     { name = "pyyaml", specifier = ">=6.0.2,<7" },
+    { name = "websockets", specifier = ">=17.4,<18" },
 ]
 
 [package.metadata.requires-dev]

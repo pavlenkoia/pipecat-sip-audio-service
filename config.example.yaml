@@ -9,6 +9,8 @@ scenario:
   prompt_file: ./assets/prompt.wav
   record_seconds: 10
   call_timeout_seconds: 60
+  # Optional: transcribe only the recording window via a private T-one WebSocket.
+  t_one_url: null
 
 output:
   directory: ./data/calls
