@@ -3,8 +3,8 @@ type: Note
 title: Граница SIP-транспорта и аудиообработки
 description: Телефонный интерфейс не зависит от выбранной аудиообработки.
 tags: [architecture, sip, pipecat]
-sources: [raw/transport-boundary-excerpt.md, raw/sip-transport-observation.md, raw/asterisk-outbound-observation-2026-11-27.md, raw/fixed-sip-port-decision.md, raw/systemd-user-autostart-2026-11-27.md, raw/outbound-cli-decision.md, raw/outbound-recording-correlation.md, raw/outbound-recording-single-call.md, raw/gigapisar-observation-2026-11-30.md, raw/streaming-stt-options-2026-11-30.md, raw/t-one-deployment-2026-11-30.md]
-timestamp: 2026-11-30T05:28:38Z
+sources: [raw/transport-boundary-excerpt.md, raw/sip-transport-observation.md, raw/asterisk-outbound-observation-2026-11-27.md, raw/fixed-sip-port-decision.md, raw/systemd-user-autostart-2026-11-27.md, raw/outbound-cli-decision.md, raw/outbound-recording-correlation.md, raw/outbound-recording-single-call.md, raw/gigapisar-observation-2026-11-30.md, raw/streaming-stt-options-2026-11-30.md, raw/t-one-deployment-2026-11-30.md, raw/sip-stt-comparison-2026-11-30.md]
+timestamp: 2026-11-30T05:41:18Z
 ---
 
 # Граница SIP-транспорта и аудиообработки
@@ -17,9 +17,11 @@ timestamp: 2026-11-30T05:28:38Z
 
 SIP-подключение и жизненный цикл вызова не зависят от логики агента или выбранных моделей. Временный сценарий воспроизведения и записи можно заменить разговорным конвейером Pipecat без изменения внешнего SIP-интерфейса. Это требование к архитектуре, а не утверждение о готовой реализации.
 
-Установленный Gigapisar — кандидат для распознавания завершённых реплик или записей, не потоковый STT: принимает целый WAV и возвращает только итоговый текст, запросы к модели выполняются последовательно. Телефонный WAV 8 кГц принимается без предварительного ресемплинга на стороне Pipecat; качество на живой речи и авторизованный доступ через nginx не подтверждены. [Проверка](/raw/gigapisar-observation-2026-11-30.md).
+Установленный Gigapisar — кандидат для распознавания завершённых реплик или записей, не потоковый STT: принимает целый WAV и возвращает только итоговый текст, запросы к модели выполняются последовательно. Телефонный WAV 8 кГц принимается без предварительного ресемплинга на стороне Pipecat. Авторизованный доступ через nginx не подтверждён. [Проверка](/raw/gigapisar-observation-2026-11-30.md).
 
-Для русского SIP-аудио 8 кГц T-one с потоковым WebSocket sherpa-onnx развёрнут на CPU как отдельный `t-one-stt.service`. Потоковый тест через SSH подтвердил промежуточный текст и финализацию на паузе без закрытия потока. Gigapisar работает рядом и не изменён. T-one не подключён к Pipecat; качество на реальных SIP-звонках не проверялось. Штатная библиотека T-one в отличие от проверенного WebSocket API отдаёт завершённые фразы. GigaAM-v4 RNNT остаётся отдельным кандидатом, на сервере не проверялся. [Источники сравнения](/raw/streaming-stt-options-2026-11-30.md), [отчёт о запуске](/raw/t-one-deployment-2026-11-30.md).
+Для русского SIP-аудио 8 кГц T-one с потоковым WebSocket sherpa-onnx развёрнут на CPU как отдельный `t-one-stt.service`. Потоковый тест через SSH подтвердил промежуточный текст и финализацию на паузе без закрытия потока. Gigapisar работает рядом и не изменён. T-one не подключён к Pipecat. Штатная библиотека T-one в отличие от проверенного WebSocket API отдаёт завершённые фразы. GigaAM-v4 RNNT остаётся отдельным кандидатом, на сервере не проверялся. [Источники сравнения](/raw/streaming-stt-options-2026-11-30.md), [отчёт о запуске](/raw/t-one-deployment-2026-11-30.md).
+
+На восьми сохранённых SIP-записях текущий T-one выдавал финал примерно через 2 с после конца речи по VAD (четыре непустых ответа, все до `Done`). Gigapisar отвечал за 0,39–0,65 с после начала отправки целого WAV; ожидание конца реплики в это время не входит. Точность без ручного эталона не ранжировалась. [Методика и результаты](/raw/sip-stt-comparison-2026-11-30.md).
 
 По [приоритетной поправке](/sources/spec-amendment.md) используются неизменённые библиотеки и их публичный API; контроль доступа к SIP/RTP обеспечивается закрытой сетью или firewall. Точные SIP-ответы и независимый advertised IP не требуются ценой патчей.
 
@@ -94,3 +96,8 @@ SIP-подключение и жизненный цикл вызова не за
   kind: note
   summary: Развёрнут отдельный T-one и проверены локальный доступ, частичный текст и финализация на паузе без изменения Gigapisar.
   source: raw/t-one-deployment-2026-11-30.md
+
+- time: 2026-11-30T05:41:18Z
+  kind: note
+  summary: Сопоставлены T-one и Gigapisar на сохранённых SIP-записях; отделена задержка финализации от времени файлового POST.
+  source: raw/sip-stt-comparison-2026-11-30.md

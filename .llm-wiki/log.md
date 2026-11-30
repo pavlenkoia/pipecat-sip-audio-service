@@ -1,5 +1,7 @@
 # Log
 
+- 2026-11-30T05:41:18Z — сравнены T-one и Gigapisar на восьми SIP-записях (`raw/sip-stt-comparison-2026-11-30.md`).
+
 - 2026-11-30T05:28:38Z — запущен и проверен T-one рядом с Gigapisar (`raw/t-one-deployment-2026-11-30.md`).
 
 - 2026-11-30T05:23:14Z — сопоставлены локальные потоковые STT и ресурсы сервера (`raw/streaming-stt-options-2026-11-30.md`).
