@@ -57,6 +57,8 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:28738:127.0.0.1:18738 tian@192.1
 
 Подключайте [клиент sherpa-onnx](https://k2-fsa.github.io/sherpa/onnx/websocket/online-websocket.html) к `ws://127.0.0.1:28738`. Сервер ожидает бинарные кадры **mono float32 LE, 8000 Гц, без WAV-заголовка**; исходный PCM16 нормализуется делением на 32768. Текстовые JSON-ответы содержат `text` и `is_final`. Для завершения потока отправьте текст `Done` и считайте оставшиеся ответы до `Done!`.
 
+Для завершения реплики после распознанной речи задан `--rule2-min-trailing-silence=0.6` (по умолчанию 1,2 с). Это порог тишины декодера, а не гарантированная задержка до текста. Для изменения порога обновите копию unit-файла, установите её в `/etc/systemd/system/t-one-stt.service`, выполните `sudo systemctl daemon-reload` и перезапустите службу.
+
 Перезапуск: `ssh tian@192.168.0.30 'sudo systemctl restart t-one-stt.service'`. Остановка и отключение автозапуска: `ssh tian@192.168.0.30 'sudo systemctl disable --now t-one-stt.service'`. [Критерии проверки](docs/acceptance.md#пробный-потоковый-stt).
 
 ## Результаты

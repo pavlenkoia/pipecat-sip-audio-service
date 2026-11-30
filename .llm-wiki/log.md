@@ -1,5 +1,7 @@
 # Log
 
+- 2026-11-30T05:47:18Z — проверена пауза T-one 0,6 с на тех же SIP-записях (`raw/t-one-endpoint-tuning-2026-11-30.md`).
+
 - 2026-11-30T05:41:18Z — сравнены T-one и Gigapisar на восьми SIP-записях (`raw/sip-stt-comparison-2026-11-30.md`).
 
 - 2026-11-30T05:28:38Z — запущен и проверен T-one рядом с Gigapisar (`raw/t-one-deployment-2026-11-30.md`).
