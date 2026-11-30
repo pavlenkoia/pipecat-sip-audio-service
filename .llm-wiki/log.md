@@ -1,5 +1,7 @@
 # Log
 
+- 2026-11-30T07:40:50Z — абонент подтвердил слышимость и память о предыдущем ходе, отметил пропуски и неверный ответ (`raw/phone-dialog-listener-2026-11-30.md`).
+
 - 2026-11-30T07:33:31Z — подтверждён ответ `codex/gpt-6-luna` на запрос Chat Completions с `medium` (`raw/dialog-gateway-smoke-2026-11-30.md`).
 
 - 2026-11-30T07:28:56Z — описан отдельный телефонный режим Gigapisar → LLM → Silero (`raw/phone-dialog-mode-2026-11-30.md`).

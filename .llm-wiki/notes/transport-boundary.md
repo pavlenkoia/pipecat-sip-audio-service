@@ -3,8 +3,8 @@ type: Note
 title: Граница SIP-транспорта и аудиообработки
 description: Телефонный интерфейс не зависит от выбранной аудиообработки.
 tags: [architecture, sip, pipecat]
-sources: [raw/transport-boundary-excerpt.md, raw/sip-transport-observation.md, raw/asterisk-outbound-observation-2026-11-27.md, raw/fixed-sip-port-decision.md, raw/systemd-user-autostart-2026-11-27.md, raw/outbound-cli-decision.md, raw/outbound-recording-correlation.md, raw/outbound-recording-single-call.md, raw/gigapisar-observation-2026-11-30.md, raw/streaming-stt-options-2026-11-30.md, raw/t-one-deployment-2026-11-30.md, raw/sip-stt-comparison-2026-11-30.md, raw/t-one-endpoint-tuning-2026-11-30.md, raw/pipecat-t-one-live-call-2026-11-30.md, raw/pipecat-hybrid-stt-live-call-2026-11-30.md, raw/local-tts-options-2026-11-30.md, raw/qwen-silero-render-2026-11-30.md, raw/qwen-silero-listening-2026-11-30.md, raw/pipecat-silero-live-call-2026-11-30.md, raw/pipecat-silero-listener-2026-11-30.md, raw/phone-dialog-mode-2026-11-30.md, raw/dialog-gateway-smoke-2026-11-30.md]
-timestamp: 2026-11-30T07:33:31Z
+sources: [raw/transport-boundary-excerpt.md, raw/sip-transport-observation.md, raw/asterisk-outbound-observation-2026-11-27.md, raw/fixed-sip-port-decision.md, raw/systemd-user-autostart-2026-11-27.md, raw/outbound-cli-decision.md, raw/outbound-recording-correlation.md, raw/outbound-recording-single-call.md, raw/gigapisar-observation-2026-11-30.md, raw/streaming-stt-options-2026-11-30.md, raw/t-one-deployment-2026-11-30.md, raw/sip-stt-comparison-2026-11-30.md, raw/t-one-endpoint-tuning-2026-11-30.md, raw/pipecat-t-one-live-call-2026-11-30.md, raw/pipecat-hybrid-stt-live-call-2026-11-30.md, raw/local-tts-options-2026-11-30.md, raw/qwen-silero-render-2026-11-30.md, raw/qwen-silero-listening-2026-11-30.md, raw/pipecat-silero-live-call-2026-11-30.md, raw/pipecat-silero-listener-2026-11-30.md, raw/phone-dialog-mode-2026-11-30.md, raw/dialog-gateway-smoke-2026-11-30.md, raw/phone-dialog-listener-2026-11-30.md]
+timestamp: 2026-11-30T07:40:50Z
 ---
 
 # Граница SIP-транспорта и аудиообработки
@@ -38,6 +38,8 @@ Silero `v5_6_ru` подключён только как опциональный
 Абонент подтвердил, что услышал инструкцию целиком. Слышимость повтора отдельно не подтверждена. [Отзыв](/raw/pipecat-silero-listener-2026-11-30.md).
 
 Отдельный пробный режим замыкает Gigapisar → OpenAI-совместимый Chat Completions → Silero на прежнем SIP-транспорте. Ходы чередуются без перебивания; для LLM передаётся только текст, контекст изолирован на вызов. [Решение](/raw/phone-dialog-mode-2026-11-30.md). Штатный HTTP-клиент получил непустой ответ на запрос к `codex/gpt-6-luna` с `reasoning_effort: medium`. Это подтверждает совместимость API, но не прохождение звонка. [Проверка](/raw/dialog-gateway-smoke-2026-11-30.md).
+
+На первом живом звонке абонент услышал ответы, а бот вспомнил имя из предыдущего хода. Абонент также отметил пропуски, переспросы и неверный ответ на вопрос об имени бота. Без текстов STT и LLM источник ошибок не установлен. [Отзыв](/raw/phone-dialog-listener-2026-11-30.md).
 
 По [приоритетной поправке](/sources/spec-amendment.md) используются неизменённые библиотеки и их публичный API; контроль доступа к SIP/RTP обеспечивается закрытой сетью или firewall. Точные SIP-ответы и независимый advertised IP не требуются ценой патчей.
 
@@ -167,3 +169,8 @@ Silero `v5_6_ru` подключён только как опциональный
   kind: evidence
   summary: Шлюз вернул текст с выбранной моделью и параметром medium вне SIP-вызова.
   source: raw/dialog-gateway-smoke-2026-11-30.md
+
+- time: 2026-11-30T07:40:50Z
+  kind: evidence
+  summary: Первый живой звонок подтвердил слышимость ответов и память о предыдущем ходе, но выявил ошибки диалога неустановленного происхождения.
+  source: raw/phone-dialog-listener-2026-11-30.md
