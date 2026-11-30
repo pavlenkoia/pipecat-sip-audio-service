@@ -58,8 +58,8 @@ def test_interrupted_question_and_uncertainty_do_not_confirm():
 
 @pytest.mark.parametrize('first_speech', [False, True])
 @pytest.mark.parametrize('interrupt_closing', [False, True])
-@pytest.mark.parametrize('interrupt_salutation', [False, True])
-def test_reminder_audio_waits_and_closes_after_drain(tmp_path, monkeypatch, first_speech, interrupt_closing, interrupt_salutation):
+@pytest.mark.parametrize('interrupt_opening', ['none', 'salutation', 'question', 'spanning'])
+def test_reminder_audio_waits_and_closes_after_drain(tmp_path, monkeypatch, first_speech, interrupt_closing, interrupt_opening):
     async def exercise():
         events = asyncio.Queue()
         ready = asyncio.Event()
@@ -101,9 +101,15 @@ def test_reminder_audio_waits_and_closes_after_drain(tmp_path, monkeypatch, firs
             async def drain():
                 nonlocal drains
                 drains += 1
-                if drains == 1 and interrupt_salutation:
-                    await speech('алло', 80)
+                if (drains == 1 and interrupt_opening == 'salutation') or (
+                    drains == 2 and interrupt_opening == 'question'
+                ):
+                    await speech('нет', 80)
                     await asyncio.sleep(0.005)
+                if drains == 2 and interrupt_opening == 'spanning':
+                    await events.put(('speech', {'start_sample': 80}))
+                    asyncio.get_running_loop().call_later(
+                        0.002, lambda: events.put_nowait(('final', {'end_sample': 160, 'text': 'нет'})))
                 if drains == 2:
                     asyncio.get_running_loop().call_later(
                         0.005, lambda: asyncio.create_task(speech('да', 160)))
@@ -189,4 +195,80 @@ def test_clear_reminder_answer_needs_no_model_request(text, intent):
     async def exercise():
         model = Conversation(DialogLLMSettings('http://unused', 'model', 'key'), None)
         assert await model.classify(text) == intent
+    asyncio.run(exercise())
+
+
+def test_reschedule_collects_day_and_time_then_requires_delivered_confirmation():
+    async def exercise():
+        class Model:
+            async def classify(self, text):
+                return {'перенесём': 'reschedule', 'да': 'yes', 'нет': 'no'}.get(text, 'unknown')
+            async def proposed_time(self, text):
+                return {'в пять': (None, 'в пять'), 'послезавтра': ('послезавтра', None),
+                        'в шесть': (None, 'в шесть')}.get(text, (None, None))
+            def commit_reply(self, text): pass
+        reminder = Reminder(ReminderSettings('Тиан', 'завтра в три'), Model())
+        reminder.delivered(await reminder.reply('алло'))
+        request = await reminder.reply('перенесём')
+        assert not request.terminal and reminder.result['outcome'] == 'unconfirmed'
+        reminder.delivered(request)
+        day_question = await reminder.reply('в пять')
+        assert 'На какой день' in day_question.text
+        reminder.delivered(day_question)
+        proposal = await reminder.reply('послезавтра')
+        assert 'послезавтра в пять' in proposal.text
+        premature = await reminder.reply('да')
+        assert not premature.terminal and reminder.result['outcome'] == 'unconfirmed'
+        reminder.delivered(proposal)
+        correction = await reminder.reply('в шесть')
+        assert 'послезавтра в шесть' in correction.text
+        reminder.delivered(correction)
+        closing = await reminder.reply('да')
+        assert closing.terminal and 'В тестовом режиме' in closing.text
+        assert reminder.result == {'outcome': 'rescheduled', 'closing_drained': False,
+                                   'proposed_meeting': 'послезавтра в шесть', 'simulated': True}
+        reminder.delivered(closing)
+        assert reminder.result['closing_drained']
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize('raw', ['[]', '{}', '{"day":1,"time":null}', '{"day":"","time":"в пять"}'])
+def test_invalid_transfer_fields_fail(raw):
+    async def exercise():
+        async def chat(request):
+            return web.json_response({'choices': [{'message': {'content': raw}}]})
+        app = web.Application()
+        app.router.add_post('/chat', chat)
+        from aiohttp import ClientSession
+        async with TestServer(app) as server, ClientSession() as http:
+            model = Conversation(DialogLLMSettings(str(server.make_url('/chat')), 'model', 'key'), http)
+            with pytest.raises(RuntimeError, match='invalid proposed time'):
+                await model.proposed_time('в пять')
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize('text,confirmed', [
+    ('На 4 часа.', True), ('В четыре часа!', True),
+    ('На 5 часов.', False), ('Не на 4 часа', False),
+    ('Наверное на 4 часа', False), ('На 4 часа?', False),
+    ('На 4 часа вечера', False),
+])
+def test_repeated_transfer_time_confirms_without_model(text, confirmed):
+    async def exercise():
+        class Model:
+            async def classify(self, value):
+                assert not confirmed, 'Exact repeated time must not wait for LLM'
+                return 'unknown'
+            async def proposed_time(self, value): return (None, None)
+            def commit_reply(self, value): pass
+        reminder = Reminder(ReminderSettings('Тиан', 'завтра в три'), Model())
+        reminder.started = reminder.question_delivered = True
+        reminder.state = 'confirm_transfer'
+        reminder.day, reminder.time = 'завтра', 'в 4 часа'
+        reply = await reminder.reply(text)
+        assert (reminder.result['outcome'] == 'rescheduled') == confirmed
+        assert reply.terminal == confirmed
+        if confirmed:
+            assert reminder.result['proposed_meeting'] == 'завтра в 4 часа'
+            assert not reminder.result['closing_drained']
     asyncio.run(exercise())

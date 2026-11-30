@@ -345,6 +345,7 @@ class RecordEcho:
         reminder = None
         opening = self.dialog_llm.reminder is not None
         deadline = None
+        protected_turn = False
         loop = asyncio.get_running_loop()
 
         async def stop_response() -> None:
@@ -420,6 +421,21 @@ class RecordEcho:
                         # Onset wins a race with output completion: never commit stale audio.
                         if event in done:
                             kind, data = event.result()
+                            if reminder is not None and prompt and response is not None:
+                                protected_turn = True
+                                if kind == 'speech':
+                                    speaking = True
+                                else:
+                                    speaking = False
+                                    protected_turn = False
+                                event = asyncio.create_task(recognition.next_event())
+                                continue
+                            if protected_turn:
+                                if kind != 'speech':
+                                    protected_turn = False
+                                    speaking = False
+                                event = asyncio.create_task(recognition.next_event())
+                                continue
                             if kind == 'speech':
                                 await stop_response()
                                 if prompt and not opening:

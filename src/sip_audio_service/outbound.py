@@ -69,7 +69,7 @@ def _credentials(path: Path) -> tuple[str, int, str, str]:
     return host, port, username, password
 
 
-def _wait_for_recording(directory: Path, previous: set[Path], timeout: float = 80) -> None:
+def _wait_for_recording(directory: Path, previous: set[Path], timeout: float = 630) -> None:
     """Report a new completed session; attribution assumes calls do not overlap."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
