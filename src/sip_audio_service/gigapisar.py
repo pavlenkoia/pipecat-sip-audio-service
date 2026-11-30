@@ -21,19 +21,20 @@ logger = logging.getLogger(__name__)
 
 
 class GigapisarFinals:
-    """Own the VAD, bounded audio queue and HTTP requests of one recording window."""
+    """Run VAD and HTTP for a recording window, or one turn when path is None."""
 
-    def __init__(self, url: str, path: Path) -> None:
+    def __init__(self, url: str, path: Path | None) -> None:
         self._path = path
         self._clock = asyncio.get_running_loop().time
         self._started_at = self._clock()
         self._audio: asyncio.Queue[tuple[bytes, float] | None] = asyncio.Queue(maxsize=100)
         self._utterances: list[dict] = []
         self._error: str | None = None
+        self._accepting = True
         self._task = asyncio.create_task(self._run(url))
 
     def _enqueue(self, item: tuple[bytes, float] | None) -> None:
-        if self._task.done() or self._error is not None:
+        if not self._accepting or self._task.done() or self._error is not None:
             return
         try:
             self._audio.put_nowait(item)
@@ -48,6 +49,25 @@ class GigapisarFinals:
     def end_input(self) -> None:
         """Flush a pending utterance if the recording ends before VAD goes quiet."""
         self._enqueue(None)
+        self._accepting = False
+
+    async def listen(self, seconds: float) -> str | None:
+        """Return one recognized turn, or None if no speech arrived before the deadline."""
+        if self._path is not None:
+            raise RuntimeError("listen requires a single-turn recognizer")
+        timer = asyncio.get_running_loop().call_later(seconds, self.end_input)
+        try:
+            outcome, = await asyncio.gather(self._task, return_exceptions=True)
+        finally:
+            timer.cancel()
+        if self._error is not None or isinstance(outcome, BaseException):
+            raise RuntimeError(f"dialog STT failed: {self._error or type(outcome).__name__}")
+        if not self._utterances:
+            return None
+        utterance = self._utterances[0]
+        if utterance["error"] is not None:
+            raise RuntimeError(f"dialog STT failed: {utterance['error']}")
+        return utterance["text"]
 
     async def _run(self, url: str) -> None:
         vad = SileroVADAnalyzer(
@@ -83,6 +103,9 @@ class GigapisarFinals:
                         elif state == VADState.QUIET:
                             submit(recording, "vad")
                             recording = None
+                            if self._path is None:
+                                self._accepting = False
+                                break
                     elif state == VADState.SPEAKING:
                         recording = bytearray().join(preroll)
                         recording.extend(pcm)
@@ -128,6 +151,8 @@ class GigapisarFinals:
 
     async def save(self, *, interrupted: bool) -> None:
         """Keep completed replies in speech order, including when the caller hangs up."""
+        if self._path is None:
+            raise RuntimeError("save requires a transcript path")
         if interrupted and not self._task.done():
             self._task.cancel()
         try:

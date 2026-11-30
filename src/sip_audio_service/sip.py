@@ -47,7 +47,10 @@ async def serve(settings: Settings, shutdown: asyncio.Event) -> None:
         audio_in_sample_rate=8000, audio_out_sample_rate=8000,
         video_in_enabled=False, video_out_enabled=False, auto_answer=False,
     ))
-    scenario = RecordEcho(transport, settings.t_one_url, settings.gigapisar_url, settings.silero_prompt)
+    scenario = RecordEcho(
+        transport, settings.t_one_url, settings.gigapisar_url, settings.silero_prompt,
+        dialog_llm=settings.dialog_llm,
+    )
     incoming: asyncio.Queue = asyncio.Queue()
     closed_calls: dict[str, asyncio.Future] = {}
 

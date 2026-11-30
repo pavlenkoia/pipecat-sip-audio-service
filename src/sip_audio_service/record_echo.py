@@ -25,6 +25,7 @@ from pipecat.transports.sip.transport import SIPTransport
 from pipecat.utils.asyncio.task_manager import TaskManager
 from pipecat.workers.base_worker import WorkerParams
 
+from .dialog import Conversation, DialogLLMSettings
 from .gigapisar import GigapisarFinals
 from .t_one import ToneStream
 
@@ -46,18 +47,19 @@ class _WavRecording:
     def __init__(
         self,
         path: Path,
-        record_seconds: float,
+        record_seconds: float | None,
         *,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        if isinstance(record_seconds, bool) or not isinstance(record_seconds, (int, float)):
-            raise ValueError("record_seconds must be a positive finite number")
-        if not math.isfinite(record_seconds) or record_seconds <= 0:
+        if record_seconds is not None and (
+            isinstance(record_seconds, bool) or not isinstance(record_seconds, (int, float))
+            or not math.isfinite(record_seconds) or record_seconds <= 0
+        ):
             raise ValueError("record_seconds must be a positive finite number")
 
         self.path = path
-        self.record_seconds = float(record_seconds)
-        self.max_samples = math.floor(self.record_seconds * _SAMPLE_RATE)
+        self.record_seconds = record_seconds
+        self.max_samples = None if record_seconds is None else math.floor(record_seconds * _SAMPLE_RATE)
         self._clock = clock
         self._started_at: float | None = None
         self._written_samples = 0
@@ -83,17 +85,22 @@ class _WavRecording:
     def write_frame(self, frame: InputAudioRawFrame) -> bytes | None:
         writer = self._writer
         started_at = self._started_at
-        if writer is None or started_at is None or self._written_samples >= self.max_samples:
+        if writer is None or started_at is None:
             return None
-        now = self._clock()
-        if now < started_at or now >= started_at + self.record_seconds:
+        if self.max_samples is not None and self._written_samples >= self.max_samples:
             return None
+        if self.record_seconds is not None:
+            now = self._clock()
+            if now < started_at or now >= started_at + self.record_seconds:
+                return None
         if frame.sample_rate != _SAMPLE_RATE or frame.num_channels != 1:
             raise ValueError("recording input must be 8000 Hz mono PCM")
         if len(frame.audio) % 2:
             raise ValueError("recording input contains an incomplete PCM sample")
 
-        samples = min(len(frame.audio) // 2, self.max_samples - self._written_samples)
+        samples = len(frame.audio) // 2
+        if self.max_samples is not None:
+            samples = min(samples, self.max_samples - self._written_samples)
         if samples <= 0:
             return None
         pcm = frame.audio[: samples * 2]
@@ -268,10 +275,12 @@ class RecordEcho:
     def __init__(
         self, transport: SIPTransport, t_one_url: str | None = None, gigapisar_url: str | None = None,
         silero_prompt: tuple[str, str] | None = None,
+        dialog_llm: DialogLLMSettings | None = None,
     ) -> None:
         self.t_one_url = t_one_url
         self.gigapisar_url = gigapisar_url
         self.silero_prompt = silero_prompt
+        self.dialog_llm = dialog_llm
         self.processor = _RecordEchoProcessor()
         manager = TaskManager()
         self.manager = manager
@@ -296,13 +305,43 @@ class RecordEcho:
             await self.worker.queue_frame(EndFrame())
         await self.worker_task
 
+    async def _run_dialog(
+        self, recording: _WavRecording, listen_seconds: float, drain_output,
+    ) -> None:
+        assert self.worker_task is not None and self.dialog_llm is not None
+        assert self.gigapisar_url is not None and self.silero_prompt is not None
+        silero_url, _ = self.silero_prompt
+        async with ClientSession(timeout=ClientTimeout(total=20)) as http:
+            conversation = Conversation(self.dialog_llm, http)
+            with recording:
+                while True:
+                    recognition = GigapisarFinals(self.gigapisar_url, None)
+                    self.processor.transcriptions = (recognition,)
+                    self.processor.recording = recording
+                    try:
+                        text = await recognition.listen(listen_seconds)
+                    finally:
+                        self.processor.recording = None
+                        self.processor.transcriptions = ()
+                    if text is None:
+                        return
+                    reply = (
+                        await conversation.reply(text) if text else
+                        "Не удалось разобрать. Пожалуйста, повторите."
+                    )
+                    pcm = await _fetch_silero_prompt(silero_url, reply)
+                    if await _queue_pcm(self.worker, self.worker_task, pcm):
+                        await _flush_output(self.worker, self.worker_task)
+                    await drain_output()
+
     async def run(self, transport: SIPTransport, prompt_file: Path, recording_file: Path,
                   record_seconds: float, stages: dict[str, str], drain_output) -> None:
         """Run one call; interruption closes its WAV and clears queued output."""
         if self.worker_task is None:
             raise RuntimeError("Pipecat pipeline has not started")
         worker, worker_task = self.worker, self.worker_task
-        recording = _WavRecording(recording_file, record_seconds)
+        # The call controller bounds dialog duration; the recorder spans its listening turns.
+        recording = _WavRecording(recording_file, record_seconds if self.dialog_llm is None else None)
         active_stage: str | None = None
         transcriptions: list[_Transcriber] = []
         completed = False
@@ -325,6 +364,14 @@ class RecordEcho:
                             session_id, time.monotonic() - started, len(pcm) / (_SAMPLE_RATE * 2))
                 if await _queue_pcm(worker, worker_task, pcm):
                     await _flush_output(worker, worker_task)
+            if self.dialog_llm is not None:
+                await drain_output()
+                stage("prompt", "completed")
+                active_stage = "dialog"
+                stage(active_stage, "in_progress")
+                await self._run_dialog(recording, record_seconds, drain_output)
+                stage(active_stage, "completed")
+                return
             await drain_output()
             queued_blocks = await _queue_pcm(worker, worker_task, _make_signal())
             if queued_blocks:

@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import ipaddress
 import math
+import os
 from pathlib import Path
 import tempfile
 import wave
@@ -12,6 +13,8 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import yaml
+
+from .dialog import DialogLLMSettings
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,6 +37,7 @@ class Settings:
     t_one_url: str | None = None
     gigapisar_url: str | None = None
     silero_prompt: tuple[str, str] | None = None
+    dialog_llm: DialogLLMSettings | None = None
 
 
 def _optional_url(value: Any, name: str, scheme: str, secure: str) -> str | None:
@@ -87,6 +91,25 @@ def _validate_prompt(path: Path) -> None:
                 raise ValueError(f"prompt WAV {path} is truncated")
     except (OSError, EOFError, wave.Error) as exc:
         raise ValueError(f"cannot read valid prompt WAV {path}: {exc}") from exc
+
+
+def _dialog_settings(value: Any) -> DialogLLMSettings | None:
+    if value is None:
+        return None
+    dialog = _mapping(value, "scenario.dialog_llm")
+    base_url = _optional_url(dialog.get("base_url"), "scenario.dialog_llm.base_url", "http", "https")
+    if base_url is None or "?" in base_url:
+        raise ValueError("scenario.dialog_llm.base_url must be an API base URL without a query")
+    model = dialog.get("model")
+    if not isinstance(model, str) or not model.strip():
+        raise ValueError("scenario.dialog_llm.model must be a non-empty model ID")
+    effort = dialog.get("reasoning_effort")
+    if effort is not None and (not isinstance(effort, str) or not effort.strip()):
+        raise ValueError("scenario.dialog_llm.reasoning_effort must be a non-empty string or null")
+    key = os.getenv("DIALOG_LLM_API_KEY", "")
+    if not key or not key.isascii() or not key.isprintable() or " " in key:
+        raise ValueError("set DIALOG_LLM_API_KEY to a valid bearer token to enable the dialog")
+    return DialogLLMSettings(f"{base_url.rstrip('/')}/chat/completions", model, key, effort)
 
 
 def _validate_output_directory(path: Path) -> None:
@@ -152,6 +175,9 @@ def load_settings(path: str | Path) -> Settings:
             raise ValueError(
                 "scenario.silero_url and non-empty scenario.prompt_text (up to 4096 bytes) are required together"
             )
+    dialog_llm = _dialog_settings(scenario.get("dialog_llm"))
+    if dialog_llm is not None and (gigapisar_url is None or silero_url is None):
+        raise ValueError("scenario.dialog_llm requires scenario.gigapisar_url, silero_url and prompt_text")
     prompt_value = scenario.get("prompt_file", "assets/prompt.wav")
     output_value = output.get("directory", "data/calls")
     if not isinstance(prompt_value, str) or not prompt_value.strip():
@@ -181,6 +207,7 @@ def load_settings(path: str | Path) -> Settings:
         t_one_url=t_one_url,
         gigapisar_url=gigapisar_url,
         silero_prompt=(silero_url, prompt_text) if silero_url is not None else None,
+        dialog_llm=dialog_llm,
     )
     if settings.silero_prompt is None:
         _validate_prompt(settings.prompt_file)

@@ -64,7 +64,8 @@ async def run_call(connection, transport, data: dict, settings: Settings,
                    scenario: Scenario) -> None:
     """Run one established dialog; cancel its pipeline before saving artifacts."""
     session_id, path = _create_session(settings.output_directory)
-    stages = {name: "not_started" for name in ("prompt", "record", "replay")}
+    stage_names = ("prompt", "dialog") if settings.dialog_llm is not None else ("prompt", "record", "replay")
+    stages = dict.fromkeys(stage_names, "not_started")
     started_at = _now()
     recording = path / "input.wav"
     result = {

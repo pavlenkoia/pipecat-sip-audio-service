@@ -20,7 +20,7 @@ class Connection:
 
 def settings(tmp_path):
     return SimpleNamespace(output_directory=tmp_path, prompt_file=Path("prompt.wav"),
-                           record_seconds=10, call_timeout_seconds=1)
+                           record_seconds=10, call_timeout_seconds=1, dialog_llm=None)
 
 
 def test_complete_saves_recording_and_sends_hangup(tmp_path):
