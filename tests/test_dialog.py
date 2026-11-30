@@ -165,11 +165,130 @@ output:
             assert [(turn["start_sample"], turn["end_sample"], turn["recognized_text"],
                      turn["reply_text"], turn["reply_drained"]) for turn in turns] == (
                 [(0, 480, utterances[0], replies[0], True),
-                 (480, 960, utterances[1], replies[1], True), (960, 960, None, None, False)]
+                 (480, 960, utterances[1], replies[1], True)]
                 if llm_status == 200 else [(0, 480, utterances[0], None, False)]
             )
         else:
             assert not trace_path.exists()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize('interrupt_at', ['greeting', 'llm', 'tts', 'playback'])
+def test_barge_in_cancels_old_reply_and_keeps_new_speech(tmp_path, monkeypatch, interrupt_at):
+    from sip_audio_service.dialog import DialogLLMSettings
+    from sip_audio_service.record_echo import _WavRecording
+    from pipecat.frames.frames import InterruptionFrame
+
+    speech = b'\1\0' * 160
+    silence = b'\0\0' * 160
+
+    class VAD:
+        def __init__(self, **kwargs): pass
+        def set_sample_rate(self, rate): pass
+        async def analyze_audio(self, pcm):
+            return VADState.SPEAKING if pcm == speech else VADState.QUIET
+        async def cleanup(self): pass
+
+    monkeypatch.setattr(gigaam, 'SileroVADAnalyzer', VAD)
+
+    async def exercise():
+        blocked = asyncio.Event()
+        release = asyncio.Event()
+        finished = asyncio.Event()
+        exchanges = []
+        outputs = []
+        interruptions = []
+        finals = []
+
+        async def stt(request):
+            ws = web.WebSocketResponse()
+            await ws.prepare(request)
+            async for message in ws:
+                if message.data == 'flush':
+                    finals.append(f'фраза {len(finals) + 1}')
+                    await ws.send_json(dict(text=finals[-1], is_final=True))
+            return ws
+
+        async def chat(request):
+            body = await request.json()
+            exchanges.append(body['messages'])
+            if len(exchanges) == 1 and interrupt_at == 'llm':
+                blocked.set()
+                await release.wait()
+            return web.json_response({'choices': [{'message': {'content': f'ответ {len(exchanges)}'}}]})
+
+        async def tts(request):
+            text = await request.text()
+            if (text == 'привет' and interrupt_at == 'greeting') or (
+                text == 'ответ 1' and interrupt_at == 'tts'
+            ):
+                blocked.set()
+                await release.wait()
+            return web.Response(body=(b'\2\0' if text == 'ответ 1' else b'\3\0') * 160)
+
+        class Worker:
+            async def queue_frame(self, frame):
+                if isinstance(frame, InterruptionFrame):
+                    interruptions.append(frame)
+                if isinstance(frame, OutputAudioRawFrame):
+                    outputs.append(frame.audio)
+            async def flush_pipeline(self, *, timeout): return True
+
+        app = web.Application()
+        app.router.add_get('/stt', stt)
+        app.router.add_post('/chat', chat)
+        app.router.add_post('/tts', tts)
+        async with TestServer(app) as server:
+            echo = RecordEcho(SimpleNamespace(input=FrameProcessor, output=FrameProcessor),
+                              gigaam_url=str(server.make_url('/stt')).replace('http:', 'ws:'),
+                              silero_prompt=(str(server.make_url('/tts')), 'привет'),
+                              dialog_llm=DialogLLMSettings(str(server.make_url('/chat')), 'model', 'key'))
+            echo.worker = Worker()
+            echo.worker_task = asyncio.get_running_loop().create_future()
+            drains = 0
+
+            async def drain():
+                nonlocal drains
+                drains += 1
+                if drains == 2 and interrupt_at == 'playback':
+                    blocked.set()
+                    await release.wait()
+                if drains == 1:
+                    finished.set()
+
+            async def feed():
+                for pcm in (speech, silence):
+                    await echo.processor.process_frame(
+                        InputAudioRawFrame(audio=pcm, sample_rate=8000, num_channels=1),
+                        FrameDirection.DOWNSTREAM)
+
+            trace = []
+            recording = _WavRecording(tmp_path / 'input.wav', None)
+            task = asyncio.create_task(echo._run_dialog(recording, 0.1, drain, trace, lambda *args: None))
+            try:
+                if interrupt_at != 'greeting':
+                    await asyncio.wait_for(finished.wait(), 1)
+                    finished.clear()
+                    await feed()
+                await asyncio.wait_for(blocked.wait(), 1)
+                await feed()
+                await asyncio.wait_for(task, 2)
+            finally:
+                release.set()
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+                echo.worker_task.cancel()
+        assert interruptions
+        assert trace[-1]['recognized_text'] == finals[-1]
+        assert trace[-1]['reply_drained']
+        assert all(message['role'] != 'assistant' for message in exchanges[-1])
+        if interrupt_at in ('llm', 'tts'):
+            assert b'\2\0' * 160 not in outputs
+        if interrupt_at != 'greeting':
+            assert trace[0]['reply_interrupted']
+        with wave.open(str(recording.path), 'rb') as wav:
+            assert wav.readframes(wav.getnframes()) == (speech + silence) * len(finals)
 
     asyncio.run(exercise())
 

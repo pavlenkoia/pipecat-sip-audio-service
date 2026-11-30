@@ -3,8 +3,8 @@ type: Note
 title: Граница SIP-транспорта и аудиообработки
 description: Телефонный интерфейс не зависит от выбранной аудиообработки.
 tags: [architecture, sip, pipecat]
-sources: [raw/transport-boundary-excerpt.md, raw/sip-transport-observation.md, raw/asterisk-outbound-observation-2026-11-27.md, raw/fixed-sip-port-decision.md, raw/systemd-user-autostart-2026-11-27.md, raw/outbound-cli-decision.md, raw/outbound-recording-correlation.md, raw/outbound-recording-single-call.md, raw/gigapisar-observation-2026-11-30.md, raw/streaming-stt-options-2026-11-30.md, raw/t-one-deployment-2026-11-30.md, raw/sip-stt-comparison-2026-11-30.md, raw/t-one-endpoint-tuning-2026-11-30.md, raw/pipecat-t-one-live-call-2026-11-30.md, raw/pipecat-hybrid-stt-live-call-2026-11-30.md, raw/local-tts-options-2026-11-30.md, raw/qwen-silero-render-2026-11-30.md, raw/qwen-silero-listening-2026-11-30.md, raw/pipecat-silero-live-call-2026-11-30.md, raw/pipecat-silero-listener-2026-11-30.md, raw/phone-dialog-mode-2026-11-30.md, raw/dialog-gateway-smoke-2026-11-30.md, raw/phone-dialog-listener-2026-11-30.md, raw/one-shot-dialog-trace-2026-11-30.md, raw/dialog-trace-live-2026-11-30.md, raw/gigaam-v4-sip-replay-2026-11-30.md, raw/gigaam-v4-gpu-replay-2026-11-30.md, raw/gigaam-v4-missing-turn-2026-11-30.md, raw/gigaam-v4-modes-comparison-2026-11-30.md, raw/gigaam-v4-cutover-live-2026-11-30.md]
-timestamp: 2026-11-30T08:41:46Z
+sources: [raw/transport-boundary-excerpt.md, raw/sip-transport-observation.md, raw/asterisk-outbound-observation-2026-11-27.md, raw/fixed-sip-port-decision.md, raw/systemd-user-autostart-2026-11-27.md, raw/outbound-cli-decision.md, raw/outbound-recording-correlation.md, raw/outbound-recording-single-call.md, raw/gigapisar-observation-2026-11-30.md, raw/streaming-stt-options-2026-11-30.md, raw/t-one-deployment-2026-11-30.md, raw/sip-stt-comparison-2026-11-30.md, raw/t-one-endpoint-tuning-2026-11-30.md, raw/pipecat-t-one-live-call-2026-11-30.md, raw/pipecat-hybrid-stt-live-call-2026-11-30.md, raw/local-tts-options-2026-11-30.md, raw/qwen-silero-render-2026-11-30.md, raw/qwen-silero-listening-2026-11-30.md, raw/pipecat-silero-live-call-2026-11-30.md, raw/pipecat-silero-listener-2026-11-30.md, raw/phone-dialog-mode-2026-11-30.md, raw/dialog-gateway-smoke-2026-11-30.md, raw/phone-dialog-listener-2026-11-30.md, raw/one-shot-dialog-trace-2026-11-30.md, raw/dialog-trace-live-2026-11-30.md, raw/gigaam-v4-sip-replay-2026-11-30.md, raw/gigaam-v4-gpu-replay-2026-11-30.md, raw/gigaam-v4-missing-turn-2026-11-30.md, raw/gigaam-v4-modes-comparison-2026-11-30.md, raw/gigaam-v4-cutover-live-2026-11-30.md, raw/dialog-barge-in-2026-11-30.md]
+timestamp: 2026-11-30T08:59:00Z
 ---
 
 # Граница SIP-транспорта и аудиообработки
@@ -52,6 +52,16 @@ Silero `v5_6_ru` подключён только как опциональный
 Для согласованной диагностики маркер расходуется при первом установленном диалоговом вызове. Локальный файл с правами `0600` сопоставляет окна входного WAV, текст распознавания и ответ для синтеза; на обычных звонках тексты не сохраняются. [Решение](/raw/one-shot-dialog-trace-2026-11-30.md).
 
 На повторном звонке контрольный вопрос об имени бота распознан дословно, ответ сформирован и передан в локальный выход. Оба живых диалога прервались примерно через 60 с с `remote_hangup`, хотя тайм-аут сервиса — 120 с; точная причина внешнего закрытия не установлена. [Контрольная трасса](/raw/dialog-trace-live-2026-11-30.md).
+
+По согласованию пользователя диалог переведён на непрерывный вход и один STT-поток: подтверждённое начало речи VAD отменяет приветствие или ответ и очищает локальный SIP-выход через штатный `InterruptionFrame`. Новая реплика принимается с предзаписью; старый ответ не возобновляется и не записывается в историю как полностью услышанный. Эхоподавление не добавлено, живой замер остановки и ложных срабатываний ещё не выполнен. Это заменяет прежнее ограничение чередующихся ходов только для режима диалога, не для записи с повтором. [Решение и границы](/raw/dialog-barge-in-2026-11-30.md).
+
+После перезапуска сервиса живой звонок дал восемь финализированных реплик и шесть отмеченных отмен ответа; один ответ опустошил локальный выход. Сессия закрыта удалённой стороной без ошибки приложения, WAV читается, сервис остался активен. Это подтверждает срабатывание отмены, но слышимость остановки, её задержка и отсутствие ложных срабатываний без отзыва абонента не подтверждены. [Артефакты проверки](/raw/dialog-barge-in-live-2026-11-30.md).
+
+Абонент подтвердил намеренное перебивание, но сообщил о последующем цикле самоперебиваний. На ложных интервалах вход почти беззвучен (RMS около 8–10 PCM16), а STT выдавал повторные короткие финалы. Подтверждён допуск тихого сигнала из-за `min_volume=0`: на четырёхсекундном срезе настоящий Silero дал ложное начало, штатный порог `0.6` его отсёк; четыре проверенные настоящие реплики остались различимы. Громкостный фильтр включён, но это не эхоподавление и не доказательство исправления на живом телефоне. [Отзыв, измерение и решение](/raw/dialog-false-onset-2026-11-30.md).
+
+После включения громкостного порога повторный звонок завершился без ошибки приложения; пользователь оценил результат как «сейчас вроде норм!». Это предварительное подтверждение улучшения на одном звонке, не измерение задержки и не гарантия устойчивости к эху или тихой речи. [Повторная проверка и отзыв](/raw/dialog-volume-listener-2026-11-30.md).
+
+Локальная команда `call <номер>` заменена на запуск текущего диалога с одноразовой диагностикой, как в контрольных звонках. Номер обязателен; WAV и приватные тексты сохраняются в каталоге сессии, неиспользованный маркер очищается при выходе. Команда не меняет конфигурацию сервиса; допускается только один звонок без параллельных входящих. [Назначение и ограничения](/raw/dialog-call-command-2026-11-30.md).
 
 По [приоритетной поправке](/sources/spec-amendment.md) используются неизменённые библиотеки и их публичный API; контроль доступа к SIP/RTP обеспечивается закрытой сетью или firewall. Точные SIP-ответы и независимый advertised IP не требуются ценой патчей.
 
@@ -226,3 +236,28 @@ Silero `v5_6_ru` подключён только как опциональный
   kind: reversal
   summary: Абонент подтвердил слышимость и ручной отбой; вывод о минутном внешнем ограничении для этого звонка снят.
   source: raw/gigaam-v4-listener-2026-11-30.md
+
+- time: 2026-11-30T08:51:01Z
+  kind: decision
+  summary: По запросу пользователя добавлено перебивание с непрерывным STT, отменой ответа и фиксацией истории после локального drain; живой замер и эхо остаются непроверенными.
+  source: raw/dialog-barge-in-2026-11-30.md
+
+- time: 2026-11-30T08:56:04Z
+  kind: evidence
+  summary: Живой SIP-вход вызвал шесть отмен ответа; слышимость и точность перебивания пока не подтверждены абонентом.
+  source: raw/dialog-barge-in-live-2026-11-30.md
+
+- time: 2026-11-30T08:59:00Z
+  kind: evidence
+  summary: Пользователь подтвердил перебивание и обнаружил цикл; ложное начало на тихом входе локализовано в отключённом громкостном фильтре VAD, включён штатный порог 0.6.
+  source: raw/dialog-false-onset-2026-11-30.md
+
+- time: 2026-11-30T09:04:16Z
+  kind: evidence
+  summary: После включения громкостного фильтра пользователь предварительно положительно оценил повторный живой звонок; универсальная устойчивость не заявляется.
+  source: raw/dialog-volume-listener-2026-11-30.md
+
+- time: 2026-11-30T09:08:16Z
+  kind: decision
+  summary: По запросу пользователя локальная call с обязательным номером включает одноразовую диагностику текущего диалога для самостоятельной проверки.
+  source: raw/dialog-call-command-2026-11-30.md

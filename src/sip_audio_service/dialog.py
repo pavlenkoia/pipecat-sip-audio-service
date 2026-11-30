@@ -52,5 +52,8 @@ class Conversation:
             raise RuntimeError(f"dialog LLM request failed ({type(exc).__name__})") from None
         if not isinstance(reply, str) or not (reply := reply.strip()) or len(reply.encode()) > 4096:
             raise RuntimeError("dialog LLM returned empty or oversized text")
-        self._messages.append({"role": "assistant", "content": reply})
         return reply
+
+    def commit_reply(self, text: str) -> None:
+        """Remember an assistant reply only after its local audio has drained."""
+        self._messages.append({"role": "assistant", "content": text})

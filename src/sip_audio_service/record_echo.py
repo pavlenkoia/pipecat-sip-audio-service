@@ -329,52 +329,110 @@ class RecordEcho:
 
     async def _run_dialog(
         self, recording: _WavRecording, listen_seconds: float, drain_output,
-        trace: list[dict] | None,
+        trace: list[dict] | None, stage,
     ) -> None:
         assert self.worker_task is not None and self.dialog_llm is not None
         assert self.gigaam_url is not None and self.silero_prompt is not None
-        silero_url, _ = self.silero_prompt
+        silero_url, greeting = self.silero_prompt
+        recognition = GigaAMStream(self.gigaam_url, None, continuous=True)
+        event = asyncio.create_task(recognition.next_event())
+        response = None
+        turn = None
+        speaking = False
+        prompt = True
+        deadline = None
+        loop = asyncio.get_running_loop()
+
+        async def stop_response() -> None:
+            nonlocal response
+            if response is not None:
+                response.cancel()
+                await asyncio.gather(response, return_exceptions=True)
+                response = None
+                await self.worker.queue_frame(InterruptionFrame())
+                await _flush_output(self.worker, self.worker_task)
+                if turn is not None:
+                    turn['reply_interrupted'] = True
+
         async with ClientSession(timeout=ClientTimeout(total=20)) as http:
             conversation = Conversation(self.dialog_llm, http)
+
+            async def answer(text: str | None) -> tuple[str | None, str]:
+                reply = greeting if text is None else (
+                    await conversation.reply(text) if text else
+                    "Не удалось разобрать. Пожалуйста, повторите."
+                )
+                if turn is not None:
+                    turn['reply_text'] = reply
+                pcm = await _fetch_silero_prompt(silero_url, reply)
+                if await _queue_pcm(self.worker, self.worker_task, pcm):
+                    await _flush_output(self.worker, self.worker_task)
+                await drain_output()
+                if turn is not None:
+                    turn['reply_drained'] = True
+                return text, reply
+
             with recording:
-                while True:
-                    turn = None
-                    if trace is not None:
-                        turn = {
-                            "start_sample": recording._written_samples,
-                            "end_sample": None,
-                            "listen_finished": False,
-                            "recognized_text": None,
-                            "reply_text": None,
-                            "reply_drained": False,
-                        }
-                        trace.append(turn)
-                    recognition = GigaAMStream(self.gigaam_url, None)
-                    self.processor.transcriptions = (recognition,)
-                    self.processor.recording = recording
-                    try:
-                        text = await recognition.listen(listen_seconds)
-                        if turn is not None:
-                            turn.update(listen_finished=True, recognized_text=text)
-                    finally:
-                        self.processor.recording = None
-                        self.processor.transcriptions = ()
-                        if turn is not None:
-                            turn["end_sample"] = recording._written_samples
-                    if text is None:
-                        return
-                    reply = (
-                        await conversation.reply(text) if text else
-                        "Не удалось разобрать. Пожалуйста, повторите."
-                    )
-                    if turn is not None:
-                        turn["reply_text"] = reply
-                    pcm = await _fetch_silero_prompt(silero_url, reply)
-                    if await _queue_pcm(self.worker, self.worker_task, pcm):
-                        await _flush_output(self.worker, self.worker_task)
-                    await drain_output()
-                    if turn is not None:
-                        turn["reply_drained"] = True
+                self.processor.recording = recording
+                self.processor.transcriptions = (recognition,)
+                response = asyncio.create_task(answer(None))
+                try:
+                    while True:
+                        waiters = (event, response) if response is not None else (event,)
+                        timeout = None if deadline is None else max(0, deadline - loop.time())
+                        done, _ = await asyncio.wait(waiters, timeout=timeout,
+                                                     return_when=asyncio.FIRST_COMPLETED)
+                        if not done:
+                            if speaking:
+                                recognition.finish_utterance()
+                                deadline = None
+                                continue
+                            return
+                        # Onset wins a race with output completion: never commit stale audio.
+                        if event in done:
+                            kind, data = event.result()
+                            if kind == 'speech':
+                                await stop_response()
+                                if prompt:
+                                    stage('prompt', 'completed')
+                                    stage('dialog', 'in_progress')
+                                    prompt = False
+                                speaking = True
+                                deadline = loop.time() + listen_seconds
+                                turn = dict(start_sample=data['start_sample'], end_sample=None,
+                                            listen_finished=False, recognized_text=None,
+                                            reply_text=None, reply_drained=False,
+                                            reply_interrupted=False)
+                                if trace is not None:
+                                    trace.append(turn)
+                            else:
+                                speaking = False
+                                deadline = None
+                                turn.update(end_sample=data['end_sample'], listen_finished=True,
+                                            recognized_text=data['text'])
+                                response = asyncio.create_task(answer(data['text']))
+                            event = asyncio.create_task(recognition.next_event())
+                        if response is not None and response in done:
+                            text, reply = await response
+                            if text:
+                                conversation.commit_reply(reply)
+                            response = None
+                            if prompt:
+                                stage('prompt', 'completed')
+                                stage('dialog', 'in_progress')
+                                prompt = False
+                            deadline = loop.time() + listen_seconds
+                finally:
+                    self.processor.recording = None
+                    self.processor.transcriptions = ()
+                    event.cancel()
+                    if response is not None:
+                        response.cancel()
+                    await asyncio.gather(event, *([response] if response is not None else []),
+                                         return_exceptions=True)
+                    await recognition.close()
+                    if turn is not None and turn['end_sample'] is None:
+                        turn['end_sample'] = recording._written_samples
 
     async def run(self, transport: SIPTransport, prompt_file: Path, recording_file: Path,
                   record_seconds: float, stages: dict[str, str], drain_output) -> None:
@@ -396,6 +454,18 @@ class RecordEcho:
 
         try:
             await drain_output()
+            if self.dialog_llm is not None:
+                active_stage = 'prompt'
+                stage(active_stage, 'in_progress')
+
+                def dialog_stage(name: str, state: str) -> None:
+                    nonlocal active_stage
+                    active_stage = name
+                    stage(name, state)
+
+                await self._run_dialog(recording, record_seconds, drain_output, trace, dialog_stage)
+                stage('dialog', 'completed')
+                return
             active_stage = "prompt"
             stage(active_stage, "in_progress")
             if self.silero_prompt is None:
@@ -407,14 +477,6 @@ class RecordEcho:
                             session_id, time.monotonic() - started, len(pcm) / (_SAMPLE_RATE * 2))
                 if await _queue_pcm(worker, worker_task, pcm):
                     await _flush_output(worker, worker_task)
-            if self.dialog_llm is not None:
-                await drain_output()
-                stage("prompt", "completed")
-                active_stage = "dialog"
-                stage(active_stage, "in_progress")
-                await self._run_dialog(recording, record_seconds, drain_output, trace)
-                stage(active_stage, "completed")
-                return
             await drain_output()
             queued_blocks = await _queue_pcm(worker, worker_task, _make_signal())
             if queued_blocks:

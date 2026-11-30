@@ -15,7 +15,7 @@ from pipecat.audio.vad.vad_analyzer import VADParams, VADState
 class GigaAMStream:
     """Bound input buffering; isolate recognition failure from record/echo calls."""
 
-    def __init__(self, url: str, path: Path | None) -> None:
+    def __init__(self, url: str, path: Path | None, *, continuous: bool = False) -> None:
         self._path = path
         self._clock = asyncio.get_running_loop().time
         self._started = self._clock()
@@ -24,6 +24,9 @@ class GigaAMStream:
         self._error = None
         self._utterances = []
         self._first_partial = None
+        self._continuous = continuous
+        self._events: asyncio.Queue = asyncio.Queue(maxsize=100)
+        self._samples = 0
         self._task = asyncio.create_task(self._run(url))
 
     def send(self, pcm: bytes) -> None:
@@ -43,16 +46,27 @@ class GigaAMStream:
                 self._error = "audio queue full"
                 self._task.cancel()
 
-    async def listen(self, seconds: float) -> str | None:
-        timer = asyncio.get_running_loop().call_later(seconds, self.end_input)
+    def finish_utterance(self) -> None:
+        """Finalize a bounded listening turn without closing the continuous stream."""
+        if self._accepting and not self._task.done():
+            try:
+                self._audio.put_nowait((b'', self._clock()))
+            except asyncio.QueueFull:
+                self._error = "audio queue full"
+                self._task.cancel()
+
+    async def next_event(self) -> tuple[str, dict]:
+        """Return speech onset or a final utterance; propagate backend failure."""
+        event = asyncio.create_task(self._events.get())
         try:
+            done, _ = await asyncio.wait((event, self._task), return_when=asyncio.FIRST_COMPLETED)
+            if event in done:
+                return event.result()
             await self._task
-            if self._error:
-                raise RuntimeError(f"dialog STT failed: {self._error}")
-            return self._utterances[0]['text'] if self._utterances else None
+            raise RuntimeError(f"dialog STT failed: {self._error or 'stream ended'}")
         finally:
-            timer.cancel()
-            await self.close()
+            event.cancel()
+            await asyncio.gather(event, return_exceptions=True)
 
     async def close(self) -> None:
         self._accepting = False
@@ -62,7 +76,7 @@ class GigaAMStream:
 
     async def _run(self, url: str) -> None:
         vad = SileroVADAnalyzer(sample_rate=8000, params=VADParams(
-            confidence=0.5, start_secs=0.096, stop_secs=0.64, min_volume=0))
+            confidence=0.5, start_secs=0.096, stop_secs=0.64, min_volume=0.6))
         vad.set_sample_rate(8000)
         preroll = deque()
         size = 0
@@ -104,6 +118,10 @@ class GigaAMStream:
                                 speech_end_after_seconds=round(last_voice-self._started, 3),
                                 received_after_seconds=round(received-self._started, 3),
                                 latency_after_speech_seconds=round(received-last_voice, 3), error=None))
+                            if self._continuous:
+                                self._events.put_nowait(('final', {
+                                    'text': text, 'end_sample': self._samples,
+                                }))
                         finally:
                             final.cancel()
                             await asyncio.gather(final, return_exceptions=True)
@@ -125,6 +143,12 @@ class GigaAMStream:
                                     await finish('window_end')
                                 break
                             pcm, received = item
+                            if not pcm:
+                                if active:
+                                    await finish('window_end')
+                                    active = False
+                                continue
+                            self._samples += len(pcm) // 2
                             state = await vad.analyze_audio(pcm)
                             if active:
                                 await ws.send_bytes(pcm)
@@ -133,10 +157,14 @@ class GigaAMStream:
                                 elif state == VADState.QUIET:
                                     await finish('vad')
                                     active = False
-                                    if self._path is None:
+                                    if self._path is None and not self._continuous:
                                         self._accepting = False
                                         break
                             elif state == VADState.SPEAKING:
+                                if self._continuous:
+                                    self._events.put_nowait(('speech', {
+                                        'start_sample': self._samples - (size + len(pcm)) // 2,
+                                    }))
                                 await ws.send_bytes(b''.join(preroll) + pcm)
                                 preroll.clear()
                                 size = 0
