@@ -3,8 +3,8 @@ type: Note
 title: Граница SIP-транспорта и аудиообработки
 description: Телефонный интерфейс не зависит от выбранной аудиообработки.
 tags: [architecture, sip, pipecat]
-sources: [raw/transport-boundary-excerpt.md, raw/sip-transport-observation.md, raw/asterisk-outbound-observation-2026-11-27.md, raw/fixed-sip-port-decision.md, raw/systemd-user-autostart-2026-11-27.md, raw/outbound-cli-decision.md, raw/outbound-recording-correlation.md, raw/outbound-recording-single-call.md, raw/gigapisar-observation-2026-11-30.md, raw/streaming-stt-options-2026-11-30.md, raw/t-one-deployment-2026-11-30.md, raw/sip-stt-comparison-2026-11-30.md, raw/t-one-endpoint-tuning-2026-11-30.md, raw/pipecat-t-one-live-call-2026-11-30.md, raw/pipecat-hybrid-stt-live-call-2026-11-30.md, raw/local-tts-options-2026-11-30.md, raw/qwen-silero-render-2026-11-30.md, raw/qwen-silero-listening-2026-11-30.md, raw/pipecat-silero-live-call-2026-11-30.md, raw/pipecat-silero-listener-2026-11-30.md, raw/phone-dialog-mode-2026-11-30.md, raw/dialog-gateway-smoke-2026-11-30.md, raw/phone-dialog-listener-2026-11-30.md, raw/one-shot-dialog-trace-2026-11-30.md, raw/dialog-trace-live-2026-11-30.md, raw/gigaam-v4-sip-replay-2026-11-30.md, raw/gigaam-v4-gpu-replay-2026-11-30.md, raw/gigaam-v4-missing-turn-2026-11-30.md]
-timestamp: 2026-11-30T08:17:04Z
+sources: [raw/transport-boundary-excerpt.md, raw/sip-transport-observation.md, raw/asterisk-outbound-observation-2026-11-27.md, raw/fixed-sip-port-decision.md, raw/systemd-user-autostart-2026-11-27.md, raw/outbound-cli-decision.md, raw/outbound-recording-correlation.md, raw/outbound-recording-single-call.md, raw/gigapisar-observation-2026-11-30.md, raw/streaming-stt-options-2026-11-30.md, raw/t-one-deployment-2026-11-30.md, raw/sip-stt-comparison-2026-11-30.md, raw/t-one-endpoint-tuning-2026-11-30.md, raw/pipecat-t-one-live-call-2026-11-30.md, raw/pipecat-hybrid-stt-live-call-2026-11-30.md, raw/local-tts-options-2026-11-30.md, raw/qwen-silero-render-2026-11-30.md, raw/qwen-silero-listening-2026-11-30.md, raw/pipecat-silero-live-call-2026-11-30.md, raw/pipecat-silero-listener-2026-11-30.md, raw/phone-dialog-mode-2026-11-30.md, raw/dialog-gateway-smoke-2026-11-30.md, raw/phone-dialog-listener-2026-11-30.md, raw/one-shot-dialog-trace-2026-11-30.md, raw/dialog-trace-live-2026-11-30.md, raw/gigaam-v4-sip-replay-2026-11-30.md, raw/gigaam-v4-gpu-replay-2026-11-30.md, raw/gigaam-v4-missing-turn-2026-11-30.md, raw/gigaam-v4-modes-comparison-2026-11-30.md]
+timestamp: 2026-11-30T08:20:13Z
 ---
 
 # Граница SIP-транспорта и аудиообработки
@@ -32,6 +32,8 @@ SIP-подключение и жизненный цикл вызова не за
 Одна GigaAM-v4 RNNT на локальном CPU выдала промежуточный и итоговый текст за один проход, но не успела за потоком: 1,23 с обработки на секунду аудио. На четырёх репликах с границей VAD медиана финала после речи — 1,89 с против 0,91 с у Gigapisar в сохранённых артефактах звонков. На одной из пяти реплик v4 не выдала текста; без ручного эталона точность не ранжировалась. [CPU-замер](/raw/gigaam-v4-sip-replay-2026-11-30.md). На RTX 3050 тот же потоковый прогон занял 0,24 с обработки на секунду аудио; финал после речи — 0,672 с, включая 0,64 с паузы VAD. Та же реплика осталась пустой. GPU устранил отставание в пробе, но не доказал точность или готовность живого SIP; старые STT не менялись. [GPU-замер](/raw/gigaam-v4-gpu-replay-2026-11-30.md).
 
 Пустой итог v4 локализован в E2E-распознавании короткого среза при контексте 160 мс и сбросе потока: Raw на том же входе выдаёт последнее слово; смена размера пакетов и усиление не помогают. Контекст 640 мс или увеличение предзаписи на 640 мс дают непустой ответ, а непрерывная запись без сброса содержит всю контрольную фразу. Эти варианты не доказывают универсального исправления: часть непустых ответов содержит другие слова, ручного эталона нет. [Диагностика](/raw/gigaam-v4-missing-turn-2026-11-30.md).
+
+Парное сравнение пяти реплик с неперекрывающимися ходами: контекст 640 мс дал 5 непустых итогов, медиану финала 0,673 с и на проблемной реплике «Хочу услышать твою запись.». Предзапись до 960 мс при 160 мс контекста тоже дала 5 непустых итогов, но на проблемной реплике — «Хочу смысл записи.». Предыдущий точный ответ с дополнительными 640 мс предзаписи получен с пересечением предыдущего окна; его нельзя переносить на неперекрывающиеся ходы. Из этих вариантов для экспериментальной интеграции предпочтителен контекст 640 мс; точность и живой звонок не подтверждены. [Сравнение](/raw/gigaam-v4-modes-comparison-2026-11-30.md).
 
 Qwen3-TTS 0.6B Base с русскими референсами запустился на RTX 3050 (8 GiB); у готового набора CustomVoice нет носителя русского. В офлайн-прогоне после прогрева медиана полной генерации — 8,68 с у Qwen на GPU и 0,31 с у Silero `v5_6_ru` на CPU. Qwen с обычным PyTorch SDPA на этих фразах медленнее реального времени; потоковую задержку и живой SIP не проверяли. Silero `v5_6_ru` даёт 8 кГц напрямую, но доступные веса некоммерческие; MIT-варианты CIS не расставляют ударения сами. [Прогон](/raw/qwen-silero-render-2026-11-30.md), [обзор вариантов](/raw/local-tts-options-2026-11-30.md).
 
@@ -207,3 +209,8 @@ Silero `v5_6_ru` подключён только как опциональный
   kind: evidence
   summary: Пустота E2E зависит от контекста и границы потока; увеличение контекста убирает пустоту, но не гарантирует точность.
   source: raw/gigaam-v4-missing-turn-2026-11-30.md
+
+- time: 2026-11-30T08:20:13Z
+  kind: evidence
+  summary: Контекст 640 мс убрал пустоту без заметного роста финальной задержки; удлинение предзаписи не дало точного текста при неперекрывающихся ходах.
+  source: raw/gigaam-v4-modes-comparison-2026-11-30.md
