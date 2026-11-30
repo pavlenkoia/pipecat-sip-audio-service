@@ -10,7 +10,7 @@ from pipecat.audio.vad.vad_analyzer import VADState
 from pipecat.frames.frames import InputAudioRawFrame, OutputAudioRawFrame
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
-from sip_audio_service import gigapisar
+from sip_audio_service import gigaam
 from sip_audio_service.call import run_call
 from sip_audio_service.config import load_settings
 from sip_audio_service.record_echo import RecordEcho
@@ -36,7 +36,7 @@ def test_phone_dialog_uses_history_and_plays_model_replies(tmp_path, monkeypatch
         async def cleanup(self):
             pass
 
-    monkeypatch.setattr(gigapisar, "SileroVADAnalyzer", ScriptedVAD)
+    monkeypatch.setattr(gigaam, 'SileroVADAnalyzer', ScriptedVAD)
     monkeypatch.setenv("DIALOG_LLM_API_KEY", "test-gateway-key")
 
     async def exercise():
@@ -48,12 +48,14 @@ def test_phone_dialog_uses_history_and_plays_model_replies(tmp_path, monkeypatch
         pending_worker = loop.create_future()
 
         async def transcribe(request):
-            multipart = await request.multipart()
-            part = await multipart.next()
-            await part.read()
-            text = utterances[len(transcripts)]
-            transcripts.append(text)
-            return web.json_response({"text": text})
+            ws = web.WebSocketResponse()
+            await ws.prepare(request)
+            async for message in ws:
+                if message.data == 'flush':
+                    text = utterances[len(transcripts)]
+                    transcripts.append(text)
+                    await ws.send_json({'text': text, 'is_final': True})
+            return ws
 
         async def chat(request):
             assert request.headers["Authorization"] == "Bearer test-gateway-key"
@@ -84,7 +86,7 @@ def test_phone_dialog_uses_history_and_plays_model_replies(tmp_path, monkeypatch
                 self.has_active_call = False
 
         app = web.Application()
-        app.router.add_post("/stt", transcribe)
+        app.router.add_get('/stt', transcribe)
         app.router.add_post("/v1/chat/completions", chat)
         app.router.add_post("/tts", synthesize)
         async with TestServer(app) as server:
@@ -92,7 +94,7 @@ def test_phone_dialog_uses_history_and_plays_model_replies(tmp_path, monkeypatch
             yaml.write_text(f"""
 scenario:
   record_seconds: 0.1
-  gigapisar_url: {server.make_url('/stt')}
+  gigaam_url: {str(server.make_url('/stt')).replace('http:', 'ws:')}
   silero_url: {server.make_url('/tts')}
   prompt_text: {greeting}
   dialog_llm:
@@ -107,7 +109,7 @@ output:
             if trace_enabled:
                 marker.touch()
             transport = SimpleNamespace(input=FrameProcessor, output=FrameProcessor)
-            echo = RecordEcho(transport, gigapisar_url=settings.gigapisar_url,
+            echo = RecordEcho(transport, gigaam_url=settings.gigaam_url,
                               silero_prompt=settings.silero_prompt, dialog_llm=settings.dialog_llm)
             echo.worker = Worker()
             echo.worker_task = pending_worker
@@ -177,7 +179,7 @@ def test_dialog_requires_token_before_startup(tmp_path, monkeypatch):
     yaml = tmp_path / "dialog.yaml"
     yaml.write_text("""
 scenario:
-  gigapisar_url: http://127.0.0.1/stt
+  gigaam_url: ws://127.0.0.1/stt
   silero_url: http://127.0.0.1/tts
   prompt_text: Привет!
   dialog_llm:

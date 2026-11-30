@@ -12,11 +12,9 @@ scenario:
   # prompt_text: После сигнала говорите десять секунд. Затем вы услышите свою запись.
   record_seconds: 10
   call_timeout_seconds: 60
-  # Optional: transcribe only the recording window via a private T-one WebSocket.
-  t_one_url: null
-  # Optional: send each VAD-delimited utterance to a private HTTP transcription endpoint.
-  gigapisar_url: null
-  # Optional phone dialog (also requires gigapisar_url, silero_url, prompt_text and DIALOG_LLM_API_KEY).
+  # Optional private GigaAM-v4 RNNT streaming endpoint.
+  gigaam_url: null
+  # Optional phone dialog (requires gigaam_url, silero_url, prompt_text and DIALOG_LLM_API_KEY).
   # dialog_llm:
   #   base_url: https://gateway.example/v1
   #   model: model-id

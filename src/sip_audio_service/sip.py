@@ -48,7 +48,7 @@ async def serve(settings: Settings, shutdown: asyncio.Event) -> None:
         video_in_enabled=False, video_out_enabled=False, auto_answer=False,
     ))
     scenario = RecordEcho(
-        transport, settings.t_one_url, settings.gigapisar_url, settings.silero_prompt,
+        transport, settings.gigaam_url, settings.silero_prompt,
         dialog_llm=settings.dialog_llm,
     )
     incoming: asyncio.Queue = asyncio.Queue()

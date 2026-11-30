@@ -28,10 +28,9 @@ from pipecat.utils.asyncio.task_manager import TaskManager
 from pipecat.workers.base_worker import WorkerParams
 
 from .dialog import Conversation, DialogLLMSettings
-from .gigapisar import GigapisarFinals
-from .t_one import ToneStream
+from .gigaam import GigaAMStream
 
-_Transcriber = ToneStream | GigapisarFinals
+_Transcriber = GigaAMStream
 
 _SAMPLE_RATE = 8_000
 _BLOCK_SAMPLES = 160  # 20 ms at 8 kHz.
@@ -297,12 +296,11 @@ class RecordEcho:
     """Keep a Pipecat pipeline available for consecutive, non-overlapping calls."""
 
     def __init__(
-        self, transport: SIPTransport, t_one_url: str | None = None, gigapisar_url: str | None = None,
+        self, transport: SIPTransport, gigaam_url: str | None = None,
         silero_prompt: tuple[str, str] | None = None,
         dialog_llm: DialogLLMSettings | None = None,
     ) -> None:
-        self.t_one_url = t_one_url
-        self.gigapisar_url = gigapisar_url
+        self.gigaam_url = gigaam_url
         self.silero_prompt = silero_prompt
         self.dialog_llm = dialog_llm
         self.processor = _RecordEchoProcessor()
@@ -334,7 +332,7 @@ class RecordEcho:
         trace: list[dict] | None,
     ) -> None:
         assert self.worker_task is not None and self.dialog_llm is not None
-        assert self.gigapisar_url is not None and self.silero_prompt is not None
+        assert self.gigaam_url is not None and self.silero_prompt is not None
         silero_url, _ = self.silero_prompt
         async with ClientSession(timeout=ClientTimeout(total=20)) as http:
             conversation = Conversation(self.dialog_llm, http)
@@ -351,7 +349,7 @@ class RecordEcho:
                             "reply_drained": False,
                         }
                         trace.append(turn)
-                    recognition = GigapisarFinals(self.gigapisar_url, None)
+                    recognition = GigaAMStream(self.gigaam_url, None)
                     self.processor.transcriptions = (recognition,)
                     self.processor.recording = recording
                     try:
@@ -426,13 +424,9 @@ class RecordEcho:
             active_stage = "record"
             stage(active_stage, "in_progress")
             with recording:
-                if self.t_one_url is not None:
-                    transcriptions.append(ToneStream(
-                        self.t_one_url, recording_file.with_name("transcript.json"), record_seconds
-                    ))
-                if self.gigapisar_url is not None:
-                    transcriptions.append(GigapisarFinals(
-                        self.gigapisar_url, recording_file.with_name("final_transcript.json")
+                if self.gigaam_url is not None:
+                    transcriptions.append(GigaAMStream(
+                        self.gigaam_url, recording_file.with_name('final_transcript.json')
                     ))
                 self.processor.transcriptions = tuple(transcriptions)
                 self.processor.recording = recording

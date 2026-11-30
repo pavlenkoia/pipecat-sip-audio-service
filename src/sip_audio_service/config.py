@@ -34,8 +34,7 @@ class Settings:
     output_directory: Path
     record_seconds: float
     call_timeout_seconds: float
-    t_one_url: str | None = None
-    gigapisar_url: str | None = None
+    gigaam_url: str | None = None
     silero_prompt: tuple[str, str] | None = None
     dialog_llm: DialogLLMSettings | None = None
 
@@ -163,10 +162,9 @@ def load_settings(path: str | Path) -> Settings:
                 f"sip.net_interface must be a valid IP address, got {net_interface!r}"
             ) from exc
 
-    t_one_url = _optional_url(scenario.get("t_one_url"), "scenario.t_one_url", "ws", "wss")
-    gigapisar_url = _optional_url(
-        scenario.get("gigapisar_url"), "scenario.gigapisar_url", "http", "https"
-    )
+    if 't_one_url' in scenario or 'gigapisar_url' in scenario:
+        raise ValueError('obsolete STT configuration: use scenario.gigaam_url')
+    gigaam_url = _optional_url(scenario.get('gigaam_url'), 'scenario.gigaam_url', 'ws', 'wss')
     silero_url = _optional_url(scenario.get("silero_url"), "scenario.silero_url", "http", "https")
     prompt_text = scenario.get("prompt_text")
     if silero_url is not None or prompt_text is not None:
@@ -176,8 +174,8 @@ def load_settings(path: str | Path) -> Settings:
                 "scenario.silero_url and non-empty scenario.prompt_text (up to 4096 bytes) are required together"
             )
     dialog_llm = _dialog_settings(scenario.get("dialog_llm"))
-    if dialog_llm is not None and (gigapisar_url is None or silero_url is None):
-        raise ValueError("scenario.dialog_llm requires scenario.gigapisar_url, silero_url and prompt_text")
+    if dialog_llm is not None and (gigaam_url is None or silero_url is None):
+        raise ValueError('scenario.dialog_llm requires scenario.gigaam_url, silero_url and prompt_text')
     prompt_value = scenario.get("prompt_file", "assets/prompt.wav")
     output_value = output.get("directory", "data/calls")
     if not isinstance(prompt_value, str) or not prompt_value.strip():
@@ -204,8 +202,7 @@ def load_settings(path: str | Path) -> Settings:
             scenario.get("call_timeout_seconds", 60),
             "scenario.call_timeout_seconds",
         ),
-        t_one_url=t_one_url,
-        gigapisar_url=gigapisar_url,
+        gigaam_url=gigaam_url,
         silero_prompt=(silero_url, prompt_text) if silero_url is not None else None,
         dialog_llm=dialog_llm,
     )

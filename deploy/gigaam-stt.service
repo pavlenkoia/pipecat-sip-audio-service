@@ -1,0 +1,10 @@
+[Unit]
+Description=GigaAM-v4 RNNT CUDA streaming STT
+[Service]
+WorkingDirectory=%h/.local/share/gigaam-v4
+ExecStart=%h/.local/share/gigaam-v4/venv/bin/python %h/.local/share/gigaam-v4/gigaam_stt.py
+Restart=on-failure
+RestartSec=5
+UMask=0077
+[Install]
+WantedBy=default.target
