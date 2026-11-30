@@ -3,8 +3,8 @@ type: Note
 title: Граница SIP-транспорта и аудиообработки
 description: Телефонный интерфейс не зависит от выбранной аудиообработки.
 tags: [architecture, sip, pipecat]
-sources: [raw/transport-boundary-excerpt.md, raw/sip-transport-observation.md, raw/asterisk-outbound-observation-2026-11-27.md, raw/fixed-sip-port-decision.md, raw/systemd-user-autostart-2026-11-27.md, raw/outbound-cli-decision.md, raw/outbound-recording-correlation.md, raw/outbound-recording-single-call.md, raw/gigapisar-observation-2026-11-30.md, raw/streaming-stt-options-2026-11-30.md, raw/t-one-deployment-2026-11-30.md, raw/sip-stt-comparison-2026-11-30.md, raw/t-one-endpoint-tuning-2026-11-30.md, raw/pipecat-t-one-live-call-2026-11-30.md, raw/pipecat-hybrid-stt-live-call-2026-11-30.md, raw/local-tts-options-2026-11-30.md, raw/qwen-silero-render-2026-11-30.md, raw/qwen-silero-listening-2026-11-30.md, raw/pipecat-silero-live-call-2026-11-30.md]
-timestamp: 2026-11-30T07:18:55Z
+sources: [raw/transport-boundary-excerpt.md, raw/sip-transport-observation.md, raw/asterisk-outbound-observation-2026-11-27.md, raw/fixed-sip-port-decision.md, raw/systemd-user-autostart-2026-11-27.md, raw/outbound-cli-decision.md, raw/outbound-recording-correlation.md, raw/outbound-recording-single-call.md, raw/gigapisar-observation-2026-11-30.md, raw/streaming-stt-options-2026-11-30.md, raw/t-one-deployment-2026-11-30.md, raw/sip-stt-comparison-2026-11-30.md, raw/t-one-endpoint-tuning-2026-11-30.md, raw/pipecat-t-one-live-call-2026-11-30.md, raw/pipecat-hybrid-stt-live-call-2026-11-30.md, raw/local-tts-options-2026-11-30.md, raw/qwen-silero-render-2026-11-30.md, raw/qwen-silero-listening-2026-11-30.md, raw/pipecat-silero-live-call-2026-11-30.md, raw/pipecat-silero-listener-2026-11-30.md]
+timestamp: 2026-11-30T07:20:19Z
 ---
 
 # Граница SIP-транспорта и аудиообработки
@@ -34,6 +34,8 @@ Qwen3-TTS 0.6B Base с русскими референсами запустил�
 При прослушивании тестовых реплик Qwen звучал менее роботизированно на 24 кГц, но на 8 кГц после G.711 A-law пользователь не услышал заметного преимущества над Silero. У обеих моделей отмечены ошибки интонации и ударений. Это оценка конкретной выборки, не живого звонка; она не даёт основания усложнять телефонный тракт ради Qwen. [Отзыв](/raw/qwen-silero-listening-2026-11-30.md).
 
 Silero `v5_6_ru` подключён только как опциональный источник инструкции: CPU-сервис через loopback SSH отдаёт полную фразу сразу в PCM 8 кГц, без ресемплинга Pipecat. Это сохраняет существующий порядок «инструкция → сигнал → запись → повтор» и не привязывает TTS к STT. На звонке Asterisk HTTP занял 0,219 с и все этапы завершились; задержку до звука у абонента не измеряли. [Проверка](/raw/pipecat-silero-live-call-2026-11-30.md).
+
+Абонент подтвердил, что услышал инструкцию целиком. Слышимость повтора отдельно не подтверждена. [Отзыв](/raw/pipecat-silero-listener-2026-11-30.md).
 
 По [приоритетной поправке](/sources/spec-amendment.md) используются неизменённые библиотеки и их публичный API; контроль доступа к SIP/RTP обеспечивается закрытой сетью или firewall. Точные SIP-ответы и независимый advertised IP не требуются ценой патчей.
 
@@ -148,3 +150,8 @@ Silero `v5_6_ru` подключён только как опциональный
   kind: decision
   summary: Silero озвучивает фиксированную инструкцию независимо от STT; сценарий и выходные артефакты подтверждены звонком через Asterisk.
   source: raw/pipecat-silero-live-call-2026-11-30.md
+
+- time: 2026-11-30T07:20:19Z
+  kind: evidence
+  summary: Абонент подтвердил полную слышимость инструкции Silero на контрольном звонке.
+  source: raw/pipecat-silero-listener-2026-11-30.md
