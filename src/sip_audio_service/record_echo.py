@@ -39,6 +39,7 @@ _BLOCK_BYTES = _BLOCK_SAMPLES * 2
 _MAX_QUEUED_BLOCKS = 25
 _PIPELINE_FLUSH_TIMEOUT_SECONDS = 5.0
 _MAX_PROMPT_BYTES = _SAMPLE_RATE * 2 * 30
+_REMINDER_ECHO_TAIL_SECONDS = 0.4
 
 logger = logging.getLogger(__name__)
 
@@ -362,19 +363,37 @@ class RecordEcho:
                     turn['reply_interrupted'] = True
 
         async with ClientSession(timeout=ClientTimeout(total=20)) as http:
-            conversation = Conversation(self.dialog_llm, http)
+            wait_announced = False
+
+            async def say(text: str) -> None:
+                pcm = await _fetch_silero_prompt(silero_url, text)
+                if await _queue_pcm(self.worker, self.worker_task, pcm):
+                    await _flush_output(self.worker, self.worker_task)
+                await drain_output()
+                if reminder is not None:
+                    # Let the telephone echo tail pass before accepting a new onset.
+                    await asyncio.sleep(_REMINDER_ECHO_TAIL_SECONDS)
+
+            async def announce_wait() -> None:
+                nonlocal wait_announced
+                if self.dialog_llm.reminder is None or wait_announced:
+                    return
+                wait_announced = True
+                if turn is not None:
+                    turn['wait_announced'] = True
+                await say('Одну минуту.')
+
+            conversation = Conversation(self.dialog_llm, http, before_request=announce_wait)
             if self.dialog_llm.reminder is not None:
                 reminder = Reminder(self.dialog_llm.reminder, conversation)
                 deadline = loop.time() + self.dialog_llm.reminder.opening_wait_seconds
 
             async def say_salutation() -> None:
-                pcm = await _fetch_silero_prompt(silero_url, 'Здравствуйте!')
-                if await _queue_pcm(self.worker, self.worker_task, pcm):
-                    await _flush_output(self.worker, self.worker_task)
-                await drain_output()
+                await say('Здравствуйте!')
 
             async def answer(text: str | None):
-                nonlocal salutation
+                nonlocal salutation, wait_announced
+                wait_announced = False
                 if reminder is not None:
                     if salutation is None:
                         salutation = asyncio.create_task(say_salutation())
@@ -388,10 +407,7 @@ class RecordEcho:
                 )
                 if turn is not None:
                     turn['reply_text'] = reply
-                pcm = await _fetch_silero_prompt(silero_url, reply)
-                if await _queue_pcm(self.worker, self.worker_task, pcm):
-                    await _flush_output(self.worker, self.worker_task)
-                await drain_output()
+                await say(reply)
                 if turn is not None:
                     turn['reply_drained'] = True
                 return text, reply, decision
@@ -421,7 +437,7 @@ class RecordEcho:
                         # Onset wins a race with output completion: never commit stale audio.
                         if event in done:
                             kind, data = event.result()
-                            if reminder is not None and prompt and response is not None:
+                            if reminder is not None and response is not None:
                                 protected_turn = True
                                 if kind == 'speech':
                                     speaking = True

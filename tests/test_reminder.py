@@ -60,6 +60,7 @@ def test_interrupted_question_and_uncertainty_do_not_confirm():
 @pytest.mark.parametrize('interrupt_closing', [False, True])
 @pytest.mark.parametrize('interrupt_opening', ['none', 'salutation', 'question', 'spanning'])
 def test_reminder_audio_waits_and_closes_after_drain(tmp_path, monkeypatch, first_speech, interrupt_closing, interrupt_opening):
+    monkeypatch.setattr(record_echo, '_REMINDER_ECHO_TAIL_SECONDS', 0.01)
     async def exercise():
         events = asyncio.Queue()
         ready = asyncio.Event()
@@ -67,6 +68,7 @@ def test_reminder_audio_waits_and_closes_after_drain(tmp_path, monkeypatch, firs
         release = asyncio.Event()
         spoken = []
         requests = []
+        drained = []
         class Recognition:
             def __init__(self, *args, **kwargs): ready.set()
             async def next_event(self): return await events.get()
@@ -78,6 +80,9 @@ def test_reminder_audio_waits_and_closes_after_drain(tmp_path, monkeypatch, firs
         monkeypatch.setattr(record_echo, '_fetch_silero_prompt', synthesize)
         async def chat(request):
             body = await request.json()
+            assert spoken[-1] == 'Одну минуту.'
+            assert drained[-1] == 'Одну минуту.'
+            assert all(message['content'] != 'Одну минуту.' for message in body['messages'])
             requests.append(body['messages'])
             text = body['messages'][-1]['content']
             intent = 'unknown' if text == 'подождите' else 'yes'
@@ -101,6 +106,7 @@ def test_reminder_audio_waits_and_closes_after_drain(tmp_path, monkeypatch, firs
             async def drain():
                 nonlocal drains
                 drains += 1
+                drained.append(spoken[-1])
                 if (drains == 1 and interrupt_opening == 'salutation') or (
                     drains == 2 and interrupt_opening == 'question'
                 ):
@@ -112,7 +118,7 @@ def test_reminder_audio_waits_and_closes_after_drain(tmp_path, monkeypatch, firs
                         0.002, lambda: events.put_nowait(('final', {'end_sample': 160, 'text': 'нет'})))
                 if drains == 2:
                     asyncio.get_running_loop().call_later(
-                        0.005, lambda: asyncio.create_task(speech('да', 160)))
+                        0.02, lambda: asyncio.create_task(speech('да', 160)))
                 elif drains == 3:
                     closing.set()
                     await release.wait()
@@ -139,11 +145,10 @@ def test_reminder_audio_waits_and_closes_after_drain(tmp_path, monkeypatch, firs
         result = json.loads((tmp_path / 'reminder_result.json').read_text())
         assert spoken[:2] == ['Здравствуйте!', settings.reminder.greeting.removeprefix('Здравствуйте! ')]
         assert 'Спасибо за подтверждение' in spoken[2]
-        assert result == {'outcome': 'unconfirmed' if interrupt_closing else 'confirmed',
-                          'closing_drained': True}
-        if interrupt_closing:
-            assert any('встреча остаётся' in text for text in spoken[3:])
-        assert len(requests) == (1 if interrupt_closing else 0)
+        assert result == {'outcome': 'confirmed', 'closing_drained': True}
+        assert not any('встреча остаётся' in text for text in spoken[3:])
+        assert spoken.count('Одну минуту.') == 0
+        assert requests == []
     asyncio.run(exercise())
 
 
@@ -271,4 +276,89 @@ def test_repeated_transfer_time_confirms_without_model(text, confirmed):
         if confirmed:
             assert reminder.result['proposed_meeting'] == 'завтра в 4 часа'
             assert not reminder.result['closing_drained']
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize('echo_phase', ['wait', 'tail', 'spanning', 'llm'])
+def test_echo_does_not_restart_transfer_or_repeat_wait(tmp_path, monkeypatch, echo_phase):
+    monkeypatch.setattr(record_echo, '_REMINDER_ECHO_TAIL_SECONDS', 0.01)
+    async def exercise():
+        events = asyncio.Queue()
+        spoken = []
+        trace = []
+        requests = []
+        class Recognition:
+            def __init__(self, *args, **kwargs): pass
+            async def next_event(self): return await events.get()
+            async def close(self): pass
+        monkeypatch.setattr(record_echo, 'GigaAMStream', Recognition)
+        async def synthesize(url, text):
+            spoken.append(text)
+            return b'\1\0' * 160
+        monkeypatch.setattr(record_echo, '_fetch_silero_prompt', synthesize)
+        class Worker:
+            async def queue_frame(self, frame): pass
+            async def flush_pipeline(self, **kwargs): return True
+        async def speech(text):
+            await events.put(('speech', {'start_sample': 0}))
+            await events.put(('final', {'end_sample': 160, 'text': text}))
+        async def chat(request):
+            body = await request.json()
+            requests.append(body)
+            assert spoken.count('Одну минуту.') == 1
+            if echo_phase == 'llm':
+                for _ in range(3):
+                    await speech('Фоновая речь телевизора')
+                    await asyncio.sleep(0.002)
+            content = ({'intent': 'reschedule'} if len(requests) == 1 else
+                       {'day': '8 декабря', 'time': 'в час дня'})
+            return web.json_response({'choices': [{'message': {'content': json.dumps(content)}}]})
+        app = web.Application()
+        app.router.add_post('/chat', chat)
+        feeders = []
+        async with TestServer(app) as server:
+            settings = DialogLLMSettings(str(server.make_url('/chat')), 'model', 'key',
+                reminder=ReminderSettings('Тиан', 'завтра в три', 0.001))
+            echo = RecordEcho(SimpleNamespace(input=FrameProcessor, output=FrameProcessor),
+                'ws://unused', ('http://unused', settings.reminder.greeting), settings)
+            echo.worker = Worker()
+            echo.worker_task = asyncio.get_running_loop().create_future()
+            async def later(delay, text):
+                await asyncio.sleep(delay)
+                await speech(text)
+            async def drain():
+                text = spoken[-1]
+                if text == settings.reminder.greeting.removeprefix('Здравствуйте! '):
+                    feeders.append(asyncio.create_task(later(0.02, 'На 8 декабря на час дня')))
+                elif text == 'Одну минуту.':
+                    if echo_phase == 'wait':
+                        await speech('Одну минуту')
+                    elif echo_phase == 'tail':
+                        feeders.append(asyncio.create_task(later(0.002, 'Одну минуту')))
+                    else:
+                        await events.put(('speech', {'start_sample': 0}))
+                        async def finish_echo():
+                            await asyncio.sleep(0.02)
+                            await events.put(('final', {'end_sample': 160, 'text': 'Одну минуту'}))
+                        feeders.append(asyncio.create_task(finish_echo()))
+                    await asyncio.sleep(0)
+                elif text.startswith('Переносим встречу:'):
+                    feeders.append(asyncio.create_task(later(0.03, 'да')))
+            try:
+                await asyncio.wait_for(echo._run_dialog(
+                    _WavRecording(tmp_path / 'input.wav', None), 1, drain, trace,
+                    lambda *args: None), 2)
+            finally:
+                for task in feeders:
+                    task.cancel()
+                await asyncio.gather(*feeders, return_exceptions=True)
+                echo.worker_task.cancel()
+        result = json.loads((tmp_path / 'reminder_result.json').read_text())
+        assert result['outcome'] == 'rescheduled'
+        assert result['proposed_meeting'] == '8 декабря в час дня'
+        assert result['closing_drained']
+        assert spoken.count('Одну минуту.') == 1
+        assert len(requests) == 2
+        assert not any(turn['reply_interrupted'] for turn in trace)
+        assert sum(turn.get('wait_announced', False) for turn in trace) == 1
     asyncio.run(exercise())

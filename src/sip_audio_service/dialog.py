@@ -1,6 +1,7 @@
 """Text-only model requests for a single telephone conversation."""
 
 from dataclasses import dataclass, field
+from collections.abc import Awaitable, Callable
 import json
 import re
 from typing import TypedDict, Literal
@@ -43,9 +44,13 @@ class _Message(TypedDict):
 class Conversation:
     """Keep model context in memory only, scoped to one established call."""
 
-    def __init__(self, settings: DialogLLMSettings, http: ClientSession) -> None:
+    def __init__(
+        self, settings: DialogLLMSettings, http: ClientSession,
+        before_request: Callable[[], Awaitable[None]] | None = None,
+    ) -> None:
         self._settings = settings
         self._http = http
+        self._before_request = before_request
         instructions = _SYSTEM_PROMPT
         if settings.reminder is not None:
             instructions = (
@@ -70,6 +75,8 @@ class Conversation:
         payload = {"model": settings.model, "messages": self._messages}
         if settings.reasoning_effort is not None:
             payload["reasoning_effort"] = settings.reasoning_effort
+        if self._before_request is not None:
+            await self._before_request()
         try:
             async with self._http.post(
                 settings.endpoint, json=payload,
@@ -116,7 +123,7 @@ class Conversation:
 
     async def proposed_time(self, text: str) -> tuple[str | None, str | None]:
         """Extract explicit day/time wording without inventing missing calendar details."""
-        extractor = Conversation(self._settings, self._http)
+        extractor = Conversation(self._settings, self._http, self._before_request)
         extractor._messages = [{"role": "system", "content": (
             'Извлеки предложенный срок встречи из реплики. Верни только JSON '
             '{"day":null,"time":null}. Вместо null используй короткие русские строки '
