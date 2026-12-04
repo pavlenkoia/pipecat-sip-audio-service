@@ -37,6 +37,7 @@ class Settings:
     gigaam_url: str | None = None
     silero_prompt: tuple[str, str] | None = None
     dialog_llm: DialogLLMSettings | None = None
+    xiaozhi_credentials: Path | None = None
 
 
 def _optional_url(value: Any, name: str, scheme: str, secure: str) -> str | None:
@@ -182,6 +183,17 @@ def load_settings(path: str | Path) -> Settings:
     silero_url = _optional_url(scenario.get("silero_url"), "scenario.silero_url", "http", "https")
     prompt_text = scenario.get("prompt_text")
     dialog_llm = _dialog_settings(scenario.get("dialog_llm"))
+    xiaozhi_value = scenario.get('xiaozhi_credentials')
+    xiaozhi_credentials = None
+    if xiaozhi_value is not None:
+        if not isinstance(xiaozhi_value, str) or not xiaozhi_value.strip():
+            raise ValueError('scenario.xiaozhi_credentials must be a directory path')
+        if any(scenario.get(key) is not None for key in
+               ('dialog_llm', 'gigaam_url', 'silero_url', 'prompt_text')):
+            raise ValueError('Xiaozhi cannot be combined with local speech/dialog settings')
+        xiaozhi_credentials = Path(xiaozhi_value).resolve()
+        if not (xiaozhi_credentials / 'identity.json').is_file():
+            raise ValueError('Xiaozhi identity.json is missing')
     if dialog_llm is not None and dialog_llm.reminder is not None:
         if prompt_text is not None:
             raise ValueError('reminder generates its greeting; remove scenario.prompt_text')
@@ -223,8 +235,9 @@ def load_settings(path: str | Path) -> Settings:
         gigaam_url=gigaam_url,
         silero_prompt=(silero_url, prompt_text) if silero_url is not None else None,
         dialog_llm=dialog_llm,
+        xiaozhi_credentials=xiaozhi_credentials,
     )
-    if settings.silero_prompt is None:
+    if settings.silero_prompt is None and settings.xiaozhi_credentials is None:
         _validate_prompt(settings.prompt_file)
     _validate_output_directory(settings.output_directory)
     return settings

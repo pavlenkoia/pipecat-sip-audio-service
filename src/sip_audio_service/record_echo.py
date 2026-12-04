@@ -30,6 +30,7 @@ from pipecat.workers.base_worker import WorkerParams
 from .dialog import Conversation, DialogLLMSettings
 from .gigaam import GigaAMStream
 from .reminder import Reminder
+from .xiaozhi import XiaozhiSession
 
 _Transcriber = GigaAMStream
 
@@ -301,10 +302,12 @@ class RecordEcho:
         self, transport: SIPTransport, gigaam_url: str | None = None,
         silero_prompt: tuple[str, str] | None = None,
         dialog_llm: DialogLLMSettings | None = None,
+        xiaozhi_credentials: Path | None = None,
     ) -> None:
         self.gigaam_url = gigaam_url
         self.silero_prompt = silero_prompt
         self.dialog_llm = dialog_llm
+        self.xiaozhi_credentials = xiaozhi_credentials
         self.processor = _RecordEchoProcessor()
         manager = TaskManager()
         self.manager = manager
@@ -515,7 +518,8 @@ class RecordEcho:
             raise RuntimeError("Pipecat pipeline has not started")
         worker, worker_task = self.worker, self.worker_task
         # The call controller bounds dialog duration; the recorder spans its listening turns.
-        recording = _WavRecording(recording_file, record_seconds if self.dialog_llm is None else None)
+        recording = _WavRecording(recording_file, record_seconds
+            if self.dialog_llm is None and self.xiaozhi_credentials is None else None)
         active_stage: str | None = None
         transcriptions: list[_Transcriber] = []
         completed = False
@@ -528,6 +532,25 @@ class RecordEcho:
 
         try:
             await drain_output()
+            if self.xiaozhi_credentials is not None:
+                active_stage = 'dialog'
+                stage('prompt', 'completed')
+                stage('dialog', 'in_progress')
+                session = XiaozhiSession(self.xiaozhi_credentials, record_seconds)
+
+                async def play(pcm: bytes) -> None:
+                    if await _queue_pcm(worker, worker_task, pcm):
+                        await _flush_output(worker, worker_task)
+
+                with recording:
+                    self.processor.recording = recording
+                    self.processor.transcriptions = (session,)
+                    try:
+                        await session.run(play, drain_output)
+                    finally:
+                        self.processor.recording = None
+                        self.processor.transcriptions = ()
+                return
             if self.dialog_llm is not None:
                 active_stage = 'prompt'
                 stage(active_stage, 'in_progress')

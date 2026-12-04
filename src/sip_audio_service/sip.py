@@ -50,6 +50,7 @@ async def serve(settings: Settings, shutdown: asyncio.Event) -> None:
     scenario = RecordEcho(
         transport, settings.gigaam_url, settings.silero_prompt,
         dialog_llm=settings.dialog_llm,
+        xiaozhi_credentials=settings.xiaozhi_credentials,
     )
     incoming: asyncio.Queue = asyncio.Queue()
     closed_calls: dict[str, asyncio.Future] = {}

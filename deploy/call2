@@ -1,0 +1,59 @@
+#!/bin/sh
+set -eu
+cd /home/pav/projects/pipecat-sip-audio-service
+if [ "$#" -ne 1 ]; then
+    echo 'Использование: call2 <номер>' >&2
+    exit 2
+fi
+if [ "$1" = '--help' ] || [ "$1" = '-h' ]; then
+    echo 'Использование: call2 <номер>'
+    echo 'Разговор с Xiaozhi: дождитесь окончания ответа перед новой репликой.'
+    echo 'Аудио передаётся в официальное облако. После звонка возвращается прежний сценарий call.'
+    exit 0
+fi
+number=${1#+}
+case "$number" in
+    ''|*[!0-9]*) echo 'Номер: цифры и необязательный ведущий +' >&2; exit 2 ;;
+esac
+marker=data/calls/.trace-next-dialog
+if ! (set -C; : > "$marker") 2>/dev/null; then
+    echo 'Уже ожидается или выполняется звонок; параллельный запуск запрещён.' >&2
+    exit 1
+fi
+config=/home/pav/.config/sip-audio-service/config.yaml
+backup=
+restore=0
+cleanup() {
+    status=$?
+    trap - EXIT INT TERM
+    if [ "$restore" = 1 ]; then
+        if ! cp -p "$backup" "$config" || ! systemctl --user restart sip-audio.service; then
+            echo "Не удалось вернуть сценарий; резервная конфигурация: $backup" >&2
+            exit 1
+        fi
+    fi
+    [ -z "$backup" ] || rm -f "$backup"
+    rm -f "$marker"
+    exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+backup=$(mktemp /home/pav/.config/sip-audio-service/call2-backup.XXXXXX)
+cp -p "$config" "$backup"
+restore=1
+cp /home/pav/.config/sip-audio-service/config.xiaozhi.yaml "$config"
+systemctl --user restart sip-audio.service
+.venv/bin/python - <<'PY'
+import time
+from sip_audio_service.outbound import _check_sip, CallError
+for attempt in range(5):
+    try:
+        _check_sip('192.168.0.108', 53305, 'audio')
+        break
+    except (CallError, OSError):
+        if attempt == 4:
+            raise
+        time.sleep(1)
+PY
+.venv/bin/python -m sip_audio_service.outbound "$1" --output-dir data/calls
