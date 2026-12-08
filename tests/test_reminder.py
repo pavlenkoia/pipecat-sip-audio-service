@@ -3,14 +3,24 @@ import json
 from types import SimpleNamespace
 
 import pytest
-from aiohttp import web
+from aiohttp import ClientSession, ClientTimeout, web
 from aiohttp.test_utils import TestServer
 from pipecat.processors.frame_processor import FrameProcessor
 
-from sip_audio_service.dialog import Conversation, DialogLLMSettings, ReminderSettings
+from sip_audio_service import dialog, record_echo
+from sip_audio_service.dialog import Conversation, DialogLLMSettings, Jev, ReminderSettings
 from sip_audio_service.reminder import Reminder
 from sip_audio_service.record_echo import RecordEcho, _WavRecording
-from sip_audio_service import record_echo
+
+
+def _choice(intent, probability=1.0):
+    return web.json_response({'answers': {'intent': {
+        'type': 'choice', 'choice': intent, 'probabilities': {intent: probability},
+    }}})
+
+
+def _settings(organization, meeting, opening_wait_seconds=2.5):
+    return ReminderSettings(organization, meeting, opening_wait_seconds, jev_api_key='jev-key')
 
 
 @pytest.mark.parametrize('intent,outcome', [('yes', 'confirmed'), ('no', 'declined'),
@@ -18,10 +28,9 @@ from sip_audio_service import record_echo
 def test_opening_yes_is_not_meeting_confirmation(intent, outcome):
     async def exercise():
         class Model:
-            async def classify(self, text):
+            async def classify(self, text, **context):
                 return 'yes' if text == 'да' else intent
-            def commit_reply(self, text): pass
-        reminder = Reminder(ReminderSettings('компании', '1 декабря в 15:00'), Model())
+        reminder = Reminder(_settings('компании', '1 декабря в 15:00'), None, Model())
         greeting = await reminder.reply('да')
         assert greeting.asks_question and not greeting.terminal
         assert reminder.result['outcome'] == 'unconfirmed'
@@ -37,9 +46,8 @@ def test_opening_yes_is_not_meeting_confirmation(intent, outcome):
 def test_interrupted_question_and_uncertainty_do_not_confirm():
     async def exercise():
         class Model:
-            async def classify(self, text): return text
-            def commit_reply(self, text): pass
-        reminder = Reminder(ReminderSettings('компании', '1 декабря в 15:00'), Model())
+            async def classify(self, text, **context): return text
+        reminder = Reminder(_settings('компании', '1 декабря в 15:00'), None, Model())
         greeting = await reminder.reply(None)
         assert greeting.text.startswith('Это секретарь компании')
         interrupted = await reminder.reply('yes')
@@ -78,23 +86,22 @@ def test_reminder_audio_waits_and_closes_after_drain(tmp_path, monkeypatch, firs
             spoken.append(text)
             return b'\1\0' * 160
         monkeypatch.setattr(record_echo, '_fetch_silero_prompt', synthesize)
-        async def chat(request):
+        async def classify(request):
+            assert request.headers['Authorization'] == 'Bearer jev-key'
             body = await request.json()
-            assert spoken[-1] == 'Одну минуту.'
-            assert drained[-1] == 'Одну минуту.'
-            assert all(message['content'] != 'Одну минуту.' for message in body['messages'])
-            requests.append(body['messages'])
-            text = body['messages'][-1]['content']
-            intent = 'unknown' if text == 'подождите' else 'yes'
-            return web.json_response({'choices': [{'message': {'content': json.dumps({'intent': intent})}}]})
+            requests.append(body['state'])
+            assert body['model'] == 'jev-1.14.0'
+            assert body['questions']['intent']['type'] == 'choice'
+            return _choice('yes')
         class Worker:
             async def queue_frame(self, frame): pass
             async def flush_pipeline(self, **kwargs): return True
         app = web.Application()
-        app.router.add_post('/chat', chat)
+        app.router.add_post('/systemone', classify)
         async with TestServer(app) as server:
-            settings = DialogLLMSettings(str(server.make_url('/chat')), 'model', 'key',
-                                         reminder=ReminderSettings('компании', '1 декабря в 15:00', 0.03))
+            monkeypatch.setattr(dialog, '_JEV_ENDPOINT', str(server.make_url('/systemone')))
+            settings = DialogLLMSettings(str(server.make_url('/unused-chat')), 'model', 'key',
+                                         reminder=_settings('компании', '1 декабря в 15:00', 0.03))
             echo = RecordEcho(SimpleNamespace(input=FrameProcessor, output=FrameProcessor),
                               'ws://unused', ('http://unused', settings.reminder.greeting), settings)
             echo.worker = Worker()
@@ -148,24 +155,59 @@ def test_reminder_audio_waits_and_closes_after_drain(tmp_path, monkeypatch, firs
         assert result == {'outcome': 'confirmed', 'closing_drained': True}
         assert not any('встреча остаётся' in text for text in spoken[3:])
         assert spoken.count('Одну минуту.') == 0
-        assert requests == []
+        assert requests == (
+            ([{'utterance': 'да', 'phase': 'opening', 'last_question': None}] if first_speech else [])
+            + [{'utterance': 'да', 'phase': 'meeting', 'last_question': spoken[1]}]
+        )
     asyncio.run(exercise())
 
 
-@pytest.mark.parametrize('content', ['not json', '{}', '{"intent":"cancel_everything"}', '[]'])
-def test_invalid_model_intent_fails_without_confirmation(content):
+@pytest.mark.parametrize('failure', ['timeout', '429', 'bad_json', 'bad_choice', 'bad_probability', 'low_probability'])
+@pytest.mark.parametrize('transfer', [False, True])
+def test_jev_uncertainty_reprompts_without_llm(monkeypatch, failure, transfer):
     async def exercise():
-        class Model(Conversation):
-            async def reply(self, text): return content
-        model = Model(DialogLLMSettings('http://unused', 'model', 'key'), None)
-        with pytest.raises(RuntimeError, match='invalid reminder intent'):
-            await model.classify('Может быть, но ещё не знаю')
+        async def classify(request):
+            if failure == 'timeout':
+                await asyncio.sleep(0.1)
+            if failure == '429':
+                return web.Response(status=429)
+            if failure == 'bad_json':
+                return web.Response(text='not json', content_type='application/json')
+            if failure == 'bad_choice':
+                return _choice('cancel_everything')
+            if failure == 'bad_probability':
+                return _choice('yes', True)
+            return _choice('yes', 0.79 if failure == 'low_probability' else 1)
+
+        app = web.Application()
+        app.router.add_post('/systemone', classify)
+        async with TestServer(app) as server, ClientSession() as http:
+            monkeypatch.setattr(dialog, '_JEV_ENDPOINT', str(server.make_url('/systemone')))
+            if failure == 'timeout':
+                monkeypatch.setattr(dialog, '_JEV_TIMEOUT', ClientTimeout(total=0.01))
+            conversation = Conversation(DialogLLMSettings(str(server.make_url('/unused-chat')), 'model', 'key'), http)
+            reminder = Reminder(_settings('Тиан', 'завтра в три'), conversation, Jev(http, 'jev-key'))
+            reminder.delivered(await reminder.reply(None))
+            if transfer:
+                reminder.state = 'confirm_transfer'
+                reminder.day, reminder.time = 'послезавтра', 'в четыре'
+                reminder.last_question = 'Переносим встречу: послезавтра в четыре. Всё верно?'
+            reply = await reminder.reply('да')
+            assert reply.asks_question and not reply.terminal
+            assert reminder.result['outcome'] == 'unconfirmed'
+            if transfer:
+                assert reply.text == reminder.last_question
+            else:
+                reminder.delivered(reply)
+                closing = await reminder.reply('да')
+                assert closing.terminal and reminder.result['outcome'] == 'unconfirmed'
     asyncio.run(exercise())
 
 
 def test_reminder_configuration_builds_greeting(tmp_path, monkeypatch):
     from sip_audio_service.config import load_settings
     monkeypatch.setenv('DIALOG_LLM_API_KEY', 'key')
+    monkeypatch.delenv('TYPESAFE_API_KEY', raising=False)
     config = tmp_path / 'reminder.yaml'
     config.write_text(f'''
 scenario:
@@ -180,6 +222,9 @@ scenario:
 output:
   directory: {tmp_path / 'calls'}
 ''')
+    with pytest.raises(ValueError, match='TYPESAFE_API_KEY'):
+        load_settings(config)
+    monkeypatch.setenv('TYPESAFE_API_KEY', 'jev-key')
     settings = load_settings(config)
     assert settings.silero_prompt[1] == settings.dialog_llm.reminder.greeting
     assert 'завтра в 15 часов' in settings.silero_prompt[1]
@@ -194,25 +239,18 @@ output:
         load_settings(config)
 
 
-@pytest.mark.parametrize('text,intent', [('Да!', 'yes'), ('Нет.', 'no'),
-                                      ('Да нет, не получится', 'no'), ('Алло', 'unknown')])
-def test_clear_reminder_answer_needs_no_model_request(text, intent):
-    async def exercise():
-        model = Conversation(DialogLLMSettings('http://unused', 'model', 'key'), None)
-        assert await model.classify(text) == intent
-    asyncio.run(exercise())
-
-
 def test_reschedule_collects_day_and_time_then_requires_delivered_confirmation():
     async def exercise():
         class Model:
-            async def classify(self, text):
-                return {'перенесём': 'reschedule', 'да': 'yes', 'нет': 'no'}.get(text, 'unknown')
+            async def classify(self, text, **context):
+                return {'перенесём': 'reschedule', 'да': 'yes', 'нет': 'no',
+                        'в пять': 'proposed_time', 'послезавтра': 'proposed_time',
+                        'в шесть': 'proposed_time'}.get(text, 'unknown')
             async def proposed_time(self, text):
                 return {'в пять': (None, 'в пять'), 'послезавтра': ('послезавтра', None),
                         'в шесть': (None, 'в шесть')}.get(text, (None, None))
-            def commit_reply(self, text): pass
-        reminder = Reminder(ReminderSettings('Тиан', 'завтра в три'), Model())
+        model = Model()
+        reminder = Reminder(_settings('Тиан', 'завтра в три'), model, model)
         reminder.delivered(await reminder.reply('алло'))
         request = await reminder.reply('перенесём')
         assert not request.terminal and reminder.result['outcome'] == 'unconfirmed'
@@ -244,7 +282,6 @@ def test_invalid_transfer_fields_fail(raw):
             return web.json_response({'choices': [{'message': {'content': raw}}]})
         app = web.Application()
         app.router.add_post('/chat', chat)
-        from aiohttp import ClientSession
         async with TestServer(app) as server, ClientSession() as http:
             model = Conversation(DialogLLMSettings(str(server.make_url('/chat')), 'model', 'key'), http)
             with pytest.raises(RuntimeError, match='invalid proposed time'):
@@ -252,34 +289,33 @@ def test_invalid_transfer_fields_fail(raw):
     asyncio.run(exercise())
 
 
-@pytest.mark.parametrize('text,confirmed', [
-    ('На 4 часа.', True), ('В четыре часа!', True),
-    ('На 5 часов.', False), ('Не на 4 часа', False),
-    ('Наверное на 4 часа', False), ('На 4 часа?', False),
-    ('На 4 часа вечера', False),
-])
-def test_repeated_transfer_time_confirms_without_model(text, confirmed):
+def test_transfer_confirmation_uses_jev_in_context_without_llm(monkeypatch):
     async def exercise():
-        class Model:
-            async def classify(self, value):
-                assert not confirmed, 'Exact repeated time must not wait for LLM'
-                return 'unknown'
-            async def proposed_time(self, value): return (None, None)
-            def commit_reply(self, value): pass
-        reminder = Reminder(ReminderSettings('Тиан', 'завтра в три'), Model())
-        reminder.started = reminder.question_delivered = True
-        reminder.state = 'confirm_transfer'
-        reminder.day, reminder.time = 'завтра', 'в 4 часа'
-        reply = await reminder.reply(text)
-        assert (reminder.result['outcome'] == 'rescheduled') == confirmed
-        assert reply.terminal == confirmed
-        if confirmed:
-            assert reminder.result['proposed_meeting'] == 'завтра в 4 часа'
-            assert not reminder.result['closing_drained']
+        question = 'Переносим встречу: завтра в 4 часа. Всё верно?'
+        async def classify(request):
+            body = await request.json()
+            assert body['state'] == {
+                'utterance': 'На 4 часа.', 'phase': 'confirm_transfer', 'last_question': question,
+            }
+            return _choice('yes')
+        app = web.Application()
+        app.router.add_post('/systemone', classify)
+        async with TestServer(app) as server, ClientSession() as http:
+            monkeypatch.setattr(dialog, '_JEV_ENDPOINT', str(server.make_url('/systemone')))
+            reminder = Reminder(_settings('Тиан', 'завтра в три'), None, Jev(http, 'jev-key'))
+            reminder.started = True
+            reminder.last_question = question
+            reminder.state = 'confirm_transfer'
+            reminder.day, reminder.time = 'завтра', 'в 4 часа'
+            reply = await reminder.reply('На 4 часа.')
+            assert reply.terminal and reminder.result == {
+                'outcome': 'rescheduled', 'proposed_meeting': 'завтра в 4 часа',
+                'simulated': True, 'closing_drained': False,
+            }
     asyncio.run(exercise())
 
 
-@pytest.mark.parametrize('echo_phase', ['wait', 'tail', 'spanning', 'llm'])
+@pytest.mark.parametrize('echo_phase', ['wait', 'tail', 'spanning', 'jev', 'llm'])
 def test_echo_does_not_restart_transfer_or_repeat_wait(tmp_path, monkeypatch, echo_phase):
     monkeypatch.setattr(record_echo, '_REMINDER_ECHO_TAIL_SECONDS', 0.01)
     async def exercise():
@@ -287,6 +323,7 @@ def test_echo_does_not_restart_transfer_or_repeat_wait(tmp_path, monkeypatch, ec
         spoken = []
         trace = []
         requests = []
+        classifications = []
         class Recognition:
             def __init__(self, *args, **kwargs): pass
             async def next_event(self): return await events.get()
@@ -302,6 +339,15 @@ def test_echo_does_not_restart_transfer_or_repeat_wait(tmp_path, monkeypatch, ec
         async def speech(text):
             await events.put(('speech', {'start_sample': 0}))
             await events.put(('final', {'end_sample': 160, 'text': text}))
+        async def classify(request):
+            body = await request.json()
+            text = body['state']['utterance']
+            classifications.append(text)
+            if echo_phase == 'jev' and text != 'да':
+                for _ in range(3):
+                    await speech('Фоновая речь телевизора')
+                    await asyncio.sleep(0.002)
+            return _choice('yes' if text == 'да' else 'proposed_time')
         async def chat(request):
             body = await request.json()
             requests.append(body)
@@ -310,15 +356,16 @@ def test_echo_does_not_restart_transfer_or_repeat_wait(tmp_path, monkeypatch, ec
                 for _ in range(3):
                     await speech('Фоновая речь телевизора')
                     await asyncio.sleep(0.002)
-            content = ({'intent': 'reschedule'} if len(requests) == 1 else
-                       {'day': '8 декабря', 'time': 'в час дня'})
+            content = {'day': '8 декабря', 'time': 'в час дня'}
             return web.json_response({'choices': [{'message': {'content': json.dumps(content)}}]})
         app = web.Application()
         app.router.add_post('/chat', chat)
+        app.router.add_post('/systemone', classify)
         feeders = []
         async with TestServer(app) as server:
+            monkeypatch.setattr(dialog, '_JEV_ENDPOINT', str(server.make_url('/systemone')))
             settings = DialogLLMSettings(str(server.make_url('/chat')), 'model', 'key',
-                reminder=ReminderSettings('Тиан', 'завтра в три', 0.001))
+                reminder=_settings('Тиан', 'завтра в три', 0.001))
             echo = RecordEcho(SimpleNamespace(input=FrameProcessor, output=FrameProcessor),
                 'ws://unused', ('http://unused', settings.reminder.greeting), settings)
             echo.worker = Worker()
@@ -358,7 +405,8 @@ def test_echo_does_not_restart_transfer_or_repeat_wait(tmp_path, monkeypatch, ec
         assert result['proposed_meeting'] == '8 декабря в час дня'
         assert result['closing_drained']
         assert spoken.count('Одну минуту.') == 1
-        assert len(requests) == 2
+        assert [body['messages'][-1]['content'] for body in requests] == ['На 8 декабря на час дня']
+        assert classifications == ['На 8 декабря на час дня', 'да']
         assert not any(turn['reply_interrupted'] for turn in trace)
         assert sum(turn.get('wait_announced', False) for turn in trace) == 1
     asyncio.run(exercise())

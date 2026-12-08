@@ -93,6 +93,13 @@ def _validate_prompt(path: Path) -> None:
         raise ValueError(f"cannot read valid prompt WAV {path}: {exc}") from exc
 
 
+def _bearer_key(name: str) -> str:
+    key = os.getenv(name, "")
+    if not key or not key.isascii() or not key.isprintable() or " " in key:
+        raise ValueError(f"set {name} to a valid bearer token")
+    return key
+
+
 def _dialog_settings(value: Any) -> DialogLLMSettings | None:
     if value is None:
         return None
@@ -106,9 +113,7 @@ def _dialog_settings(value: Any) -> DialogLLMSettings | None:
     effort = dialog.get("reasoning_effort")
     if effort is not None and (not isinstance(effort, str) or not effort.strip()):
         raise ValueError("scenario.dialog_llm.reasoning_effort must be a non-empty string or null")
-    key = os.getenv("DIALOG_LLM_API_KEY", "")
-    if not key or not key.isascii() or not key.isprintable() or " " in key:
-        raise ValueError("set DIALOG_LLM_API_KEY to a valid bearer token to enable the dialog")
+    key = _bearer_key("DIALOG_LLM_API_KEY")
     reminder = None
     if dialog.get('reminder') is not None:
         values = _mapping(dialog['reminder'], 'scenario.dialog_llm.reminder')
@@ -119,10 +124,14 @@ def _dialog_settings(value: Any) -> DialogLLMSettings | None:
                     or (name == 'meeting' and not text.strip())):
                 raise ValueError(f'scenario.dialog_llm.reminder.{name} must be text up to 1024 bytes; meeting must not be empty')
             fields.append(text.strip())
-        reminder = ReminderSettings(*fields, opening_wait_seconds=_positive_seconds(
-            values.get('opening_wait_seconds', 2.5),
-            'scenario.dialog_llm.reminder.opening_wait_seconds',
-        ))
+        reminder = ReminderSettings(
+            *fields,
+            opening_wait_seconds=_positive_seconds(
+                values.get('opening_wait_seconds', 2.5),
+                'scenario.dialog_llm.reminder.opening_wait_seconds',
+            ),
+            jev_api_key=_bearer_key("TYPESAFE_API_KEY"),
+        )
     return DialogLLMSettings(f"{base_url.rstrip('/')}/chat/completions", model, key, effort, reminder)
 
 

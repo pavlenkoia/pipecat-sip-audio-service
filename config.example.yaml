@@ -19,6 +19,9 @@ scenario:
   #   base_url: https://gateway.example/v1
   #   model: model-id
   #   reasoning_effort: medium
+  #   # Optional reminder: remove prompt_text and set TYPESAFE_API_KEY.
+  #   reminder:
+  #     meeting: завтра в три часа дня
 
 output:
   directory: ./data/calls

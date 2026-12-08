@@ -27,7 +27,7 @@ from pipecat.transports.sip.transport import SIPTransport
 from pipecat.utils.asyncio.task_manager import TaskManager
 from pipecat.workers.base_worker import WorkerParams
 
-from .dialog import Conversation, DialogLLMSettings
+from .dialog import Conversation, DialogLLMSettings, Jev
 from .gigaam import GigaAMStream
 from .reminder import Reminder
 from .xiaozhi import XiaozhiSession
@@ -366,7 +366,6 @@ class RecordEcho:
                     turn['reply_interrupted'] = True
 
         async with ClientSession(timeout=ClientTimeout(total=20)) as http:
-            wait_announced = False
 
             async def say(text: str) -> None:
                 pcm = await _fetch_silero_prompt(silero_url, text)
@@ -378,25 +377,24 @@ class RecordEcho:
                     await asyncio.sleep(_REMINDER_ECHO_TAIL_SECONDS)
 
             async def announce_wait() -> None:
-                nonlocal wait_announced
-                if self.dialog_llm.reminder is None or wait_announced:
-                    return
-                wait_announced = True
+                assert reminder is not None
                 if turn is not None:
                     turn['wait_announced'] = True
                 await say('Одну минуту.')
 
-            conversation = Conversation(self.dialog_llm, http, before_request=announce_wait)
-            if self.dialog_llm.reminder is not None:
-                reminder = Reminder(self.dialog_llm.reminder, conversation)
-                deadline = loop.time() + self.dialog_llm.reminder.opening_wait_seconds
+            reminder_settings = self.dialog_llm.reminder
+            conversation = Conversation(
+                self.dialog_llm, http, before_request=announce_wait if reminder_settings else None,
+            )
+            if reminder_settings is not None:
+                reminder = Reminder(reminder_settings, conversation, Jev(http, reminder_settings.jev_api_key))
+                deadline = loop.time() + reminder_settings.opening_wait_seconds
 
             async def say_salutation() -> None:
                 await say('Здравствуйте!')
 
             async def answer(text: str | None):
-                nonlocal salutation, wait_announced
-                wait_announced = False
+                nonlocal salutation
                 if reminder is not None:
                     if salutation is None:
                         salutation = asyncio.create_task(say_salutation())
