@@ -3,8 +3,8 @@ type: Note
 title: Целевой сценарий напоминания о встрече
 description: Первая реплика отделена от подтверждения, решение отделено от доставки прощания.
 tags: [dialog, reminder, lifecycle]
-sources: [raw/meeting-reminder-decision-2026-11-30.md, raw/meeting-reminder-live-2026-11-30.md, raw/meeting-reminder-feedback-2026-11-30.md, raw/meeting-reminder-repeat-feedback-2026-11-30.md, raw/meeting-reminder-short-live-2026-11-30.md, raw/meeting-reminder-confirmed-live-2026-11-30.md, raw/meeting-reminder-salutation-2026-11-30.md, raw/meeting-reminder-secretary-2026-11-30.md, raw/meeting-reminder-wait-2026-12-01.md, raw/meeting-reminder-jev-2026-12-08.md]
-timestamp: 2026-12-08T05:54:40Z
+sources: [raw/meeting-reminder-decision-2026-11-30.md, raw/meeting-reminder-live-2026-11-30.md, raw/meeting-reminder-feedback-2026-11-30.md, raw/meeting-reminder-repeat-feedback-2026-11-30.md, raw/meeting-reminder-short-live-2026-11-30.md, raw/meeting-reminder-confirmed-live-2026-11-30.md, raw/meeting-reminder-salutation-2026-11-30.md, raw/meeting-reminder-secretary-2026-11-30.md, raw/meeting-reminder-wait-2026-12-01.md, raw/meeting-reminder-jev-2026-12-08.md, raw/meeting-reminder-jev-live-2026-12-08.md]
+timestamp: 2026-12-08T06:24:47Z
 ---
 
 # Целевой сценарий напоминания о встрече
@@ -49,7 +49,9 @@ timestamp: 2026-12-08T05:54:40Z
 
 По [решению пользователя](/raw/meeting-reminder-jev-2026-12-08.md) описанные выше словари, локальная эвристика повтора времени и LLM-классификация заменены одним `Choice` Jev на принятую непустую реплику. Цель — быстро понять смысл всей фразы, не оценивать её по словам и не ждать генерации. Jev получает финальный текст, фазу и последний полностью выведенный вопрос. Неопределённость или сбой идут в сценарный переспрос либо `unconfirmed`, без LLM-подстраховки. LLM и «Одну минуту.» остаются только на извлечении предложенного срока. Условия подтверждения после локального drain и отдельная запись исхода остаются в контроллере.
 
-Область: опциональный режим напоминания; свободный диалог и запись с повтором сохраняются. Живое качество распознавания намерений и слышимость требуют телефонной приёмки; решение не является её результатом.
+[Один живой звонок с Jev](/raw/meeting-reminder-jev-live-2026-12-08.md) подтвердил ветку отказа: `declined`, штатное завершение, локальный drain прощания и отсутствие фразы ожидания в трассе. Слышимость и задержка на стороне абонента не проверены.
+
+Область: опциональный режим напоминания; свободный диалог и запись с повтором сохраняются. Один живой звонок не подтверждает остальные ветки и не оценивает качество распознавания в целом.
 
 ## timeline
 
@@ -142,3 +144,8 @@ timestamp: 2026-12-08T05:54:40Z
   kind: decision
   summary: Jev заменяет словари и LLM-классификацию в напоминании; LLM остаётся для извлечения нового срока.
   source: raw/meeting-reminder-jev-2026-12-08.md
+
+- time: 2026-12-08T06:24:47Z
+  kind: evidence
+  summary: Живой звонок подтвердил классификацию отказа и штатное прощание без фразы ожидания.
+  source: raw/meeting-reminder-jev-live-2026-12-08.md
