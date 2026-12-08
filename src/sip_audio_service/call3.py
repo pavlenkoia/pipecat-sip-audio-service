@@ -107,6 +107,7 @@ def main() -> int:
         parser.error('некорректный SIP порт')
 
     process = None
+    artifact_root = None
     old_handlers = {}
     def interrupt(_signum, _frame):
         raise _Interrupted()
@@ -114,8 +115,6 @@ def main() -> int:
         for sig in (signal.SIGINT, signal.SIGTERM):
             old_handlers[sig] = signal.signal(sig, interrupt)
         with ExitStack() as stack:
-            temporary = stack.enter_context(tempfile.TemporaryDirectory(prefix='call3-'))
-            root = Path(temporary)
             with args.config.open(encoding='utf-8') as stream:
                 config = yaml.safe_load(stream)
             if not isinstance(config, dict):
@@ -123,12 +122,24 @@ def main() -> int:
             output = config.get('output', {})
             if not isinstance(output, dict):
                 raise ValueError('output must be a YAML mapping')
+            output_value = output.get('directory', 'data/calls')
+            if not isinstance(output_value, str) or not output_value.strip():
+                raise ValueError('output.directory must be a non-empty path')
+            archive = Path(output_value) / 'call3'
+            archive.mkdir(parents=True, exist_ok=True, mode=0o700)
+            artifact_root = Path(tempfile.mkdtemp(prefix='call-', dir=archive)).resolve()
+            root = artifact_root
             output['directory'] = str(root / 'calls')
             config['output'] = output
             config_path = root / 'config.yaml'
-            with config_path.open('w', encoding='utf-8') as stream:
+            config_fd = os.open(config_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(config_fd, 'w', encoding='utf-8') as stream:
                 yaml.safe_dump(config, stream, allow_unicode=True)
             settings = load_settings(config_path)
+            (settings.output_directory / '.trace-next-dialog').touch(mode=0o600, exist_ok=False)
+            request_fd = os.open(root / 'request.json', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(request_fd, 'w', encoding='utf-8') as stream:
+                json.dump({'number': args.number}, stream, ensure_ascii=False)
             if settings.dialog_llm is None or settings.dialog_llm.interview is None:
                 raise ValueError('требуется scenario.dialog_llm.interview')
             try:
@@ -139,7 +150,8 @@ def main() -> int:
                 raise ValueError('требуется IPv4 sip.net_interface')
             if not re.fullmatch(r'[A-Za-z0-9_.-]+', settings.sip_user):
                 raise ValueError('некорректный SIP user')
-            service_log = stack.enter_context(tempfile.TemporaryFile(mode='w+', encoding='utf-8'))
+            log_fd = os.open(root / 'service.log', os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
+            service_log = stack.enter_context(os.fdopen(log_fd, 'w+', encoding='utf-8'))
             child_env = os.environ.copy()
             child_env['LOGURU_LEVEL'] = 'WARNING'
             read_fd, write_fd = os.pipe()
@@ -177,6 +189,9 @@ def main() -> int:
             if error:
                 print(error, file=sys.stderr)
                 return 1
+            if not (session / 'dialog_trace.json').is_file():
+                print('Не удалось сохранить диагностическую трассу вызова', file=sys.stderr)
+                return 1
             return 0
     except OriginateRejected as exc:
         print(f'Вызов не состоялся: {exc}', file=sys.stderr)
@@ -189,6 +204,8 @@ def main() -> int:
     finally:
         for sig, handler in old_handlers.items():
             signal.signal(sig, handler)
+        if artifact_root is not None:
+            print(f'Материалы звонка: {artifact_root}', file=sys.stderr)
     return 1
 
 

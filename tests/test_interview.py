@@ -14,15 +14,24 @@ class Model:
     async def classify(self, text, **context):
         self.classifications.append((text, context))
         return {'да': 'yes', 'нет': 'no', 'пятница': 'second_slot',
+                'второй вариант': 'second_slot', 'в пятницу в три': 'second_slot',
+                'понедельник': 'proposed_time', 'в понедельник после трёх': 'proposed_time',
                 'оба нет': 'neither', 'вторник': 'proposed_time',
                 'после трёх': 'proposed_time', 'после четырёх': 'proposed_time',
+                'во сколько': 'time_question', 'во сколько собеседование': 'time_question',
+                'какое время собеседования': 'time_question',
+                'спасибо': 'thanks', 'где офис': 'other_question', 'пошла нахер': 'stop',
+                'неразборчиво': 'unclear_speech', 'повторите': 'repeat_question',
                 'условия': 'conditions', 'занят': 'busy', 'ошибка': 'wrong_number',
                 'отказ': 'not_interested', 'стоп': 'stop',
                 'ничего': 'proposed_time'}.get(text, 'unknown')
 
+
     async def proposed_time(self, text):
         self.extractions.append(text)
         return {'вторник': ('во вторник', None), 'после трёх': (None, 'после трёх'),
+                'понедельник': ('в понедельник', None),
+                'в понедельник после трёх': ('в понедельник', 'после трёх'),
                 'после четырёх': (None, 'после четырёх'), 'ничего': (None, None)}[text]
 
 
@@ -50,16 +59,183 @@ async def invited(controller):
                           'на собеседование. Вам удобнее в четверг в два или в пятницу в три?')
 
 
+@pytest.mark.parametrize('response', ['пятница', 'второй вариант', 'в пятницу в три'])
+def test_jev_selected_variant_is_confirmed_and_spoken(response):
+    async def exercise():
+        controller, model = make_interview()
+        await invited(controller)
+        original = controller.last_question
+        for _ in range(4):
+            reply = await deliver(controller, 'невнятно')
+            assert not reply.terminal and reply.text == 'Подскажите, какой вариант времени вам удобнее?'
+            assert controller.last_question == original
+        reply = await deliver(controller, response)
+        assert reply.text == 'В пятницу, восемнадцатого декабря, в три часа дня. Всё верно?'
+        assert model.classifications[-1][1]['last_question'] == original
+        assert not model.extractions
+        closing = await controller.reply('да')
+        assert 'В пятницу, восемнадцатого декабря, в три часа дня' in closing.text
+        assert controller.result['outcome'] == 'selected_slot'
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize('response', ['понедельник', 'в понедельник после трёх'])
+def test_jev_counterproposal_extracts_and_repeats_time(response):
+    async def exercise():
+        controller, model = make_interview()
+        await invited(controller)
+        question = await deliver(controller, response)
+        if response == 'понедельник':
+            assert question.text == 'А во сколько?'
+            question = await deliver(controller, 'после трёх')
+        assert question.text == 'В понедельник, после трёх. Всё верно?'
+        closing = await controller.reply('да')
+        assert 'в понедельник после трёх' in closing.text
+        assert closing.text == 'Хорошо, в понедельник после трёх. Спасибо, хорошего дня!'
+        assert controller.result['proposed_time'] == 'в понедельник после трёх'
+        assert model.extractions
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize('question', ['во сколько', 'во сколько собеседование', 'какое время собеседования'])
+def test_question_about_interview_time_gets_actual_options(question):
+    async def exercise():
+        controller, model = make_interview()
+        await invited(controller)
+        await deliver(controller, 'условия')
+        for _ in range(2):
+            reply = await deliver(controller, question)
+            assert reply.text == 'Предлагаем в четверг в два или в пятницу в три. Какой вариант вам удобнее?'
+            assert controller.state == 'offer'
+            assert controller.result['outcome'] == 'unconfirmed'
+        assert not model.extractions
+        assert (await deliver(controller, 'пятница')).text.startswith('В пятницу')
+        await deliver(controller, 'да')
+        assert controller.result['outcome'] == 'selected_slot'
+
+    asyncio.run(exercise())
+
+
+def test_time_question_before_offer_provides_offered_options():
+    async def exercise():
+        controller, _ = make_interview()
+        await deliver(controller, 'алло')
+        reply = await deliver(controller, 'во сколько')
+        assert 'в четверг в два или в пятницу в три' in reply.text
+        assert controller.state == 'offer'
+
+    asyncio.run(exercise())
+
+
+def test_time_question_during_confirmation_uses_current_slot_or_proposal():
+    async def exercise():
+        controller, _ = make_interview()
+        await invited(controller)
+        await deliver(controller, 'пятница')
+        reply = await deliver(controller, 'во сколько')
+        assert reply.text == 'В пятницу, восемнадцатого декабря, в три часа дня. Вам подходит?'
+        await deliver(controller, 'да')
+        assert controller.result['outcome'] == 'selected_slot'
+
+        controller, _ = make_interview()
+        await invited(controller)
+        await deliver(controller, 'вторник')
+        await deliver(controller, 'после трёх')
+        reply = await deliver(controller, 'во сколько')
+        assert reply.text == 'Во вторник, после трёх. Вам подходит?'
+        await deliver(controller, 'да')
+        assert controller.result['proposed_time'] == 'во вторник после трёх'
+
+    asyncio.run(exercise())
+
+
+def test_time_question_while_collecting_returns_to_offered_options():
+    async def exercise():
+        controller, _ = make_interview()
+        await invited(controller)
+        await deliver(controller, 'вторник')
+        reply = await deliver(controller, 'во сколько')
+        assert reply.text == 'Предлагаем в четверг в два или в пятницу в три. Какой вариант вам удобнее?'
+        assert controller.state == 'offer'
+        await deliver(controller, 'пятница')
+        await deliver(controller, 'да')
+        assert controller.result['outcome'] == 'selected_slot'
+
+    asyncio.run(exercise())
+
+
+
+def test_thanks_and_unsupported_question_do_not_claim_speech_was_unheard():
+    async def exercise():
+        controller, _ = make_interview()
+        await invited(controller)
+        last_question = controller.last_question
+        assert (await deliver(controller, 'спасибо')).text == 'Пожалуйста. Подскажите, какой вариант времени вам удобнее?'
+        assert (await deliver(controller, 'где офис')).text == (
+            'Извините, я не могу ответить на этот вопрос. Подскажите, какой вариант времени вам удобнее?')
+        assert controller.last_question == last_question
+        closing = await controller.reply('пошла нахер')
+        assert closing.terminal
+        assert controller.result['outcome'] == 'stop'
+
+    asyncio.run(exercise())
+
+def test_only_jev_can_decide_speech_is_unintelligible():
+    async def exercise():
+        controller, model = make_interview()
+        await invited(controller)
+        count = len(model.classifications)
+        assert (await deliver(controller, None)).text == 'Подскажите, какой вариант времени вам удобнее?'
+        assert len(model.classifications) == count
+        assert (await deliver(controller, 'невнятно')).text == 'Подскажите, какой вариант времени вам удобнее?'
+        assert (await deliver(controller, 'неразборчиво')).text == 'Извините, не расслышала. Повторите, пожалуйста.'
+        assert model.classifications[-1][0] == 'неразборчиво'
+        repeated = await deliver(controller, 'повторите')
+        assert repeated.text == 'Предлагаем в четверг в два или в пятницу в три. Какой вариант вам удобнее?'
+
+    asyncio.run(exercise())
+
+
+
+
+def test_jev_http_error_guides_without_claiming_speech_was_unheard(monkeypatch):
+    from aiohttp import ClientSession, web
+    from aiohttp.test_utils import TestServer
+    from sip_audio_service import dialog
+    from sip_audio_service.interview import INTERVIEW_CHOICE
+
+    async def exercise():
+        async def reject(request):
+            return web.Response(status=429)
+
+        app = web.Application()
+        app.router.add_post('/systemone', reject)
+        controller, model = make_interview()
+        await invited(controller)
+        async with TestServer(app) as server, ClientSession() as http:
+            monkeypatch.setattr(dialog, '_JEV_ENDPOINT', str(server.make_url('/systemone')))
+            controller.jev = dialog.Jev(http, 'key', INTERVIEW_CHOICE)
+            reply = await controller.reply('какой-то ответ')
+        assert reply.text == 'Подскажите, какой вариант времени вам удобнее?'
+        assert controller.diagnostic['jev']['status'] == 'http_error'
+        assert controller.diagnostic['jev']['http_status'] == 429
+        assert not model.extractions
+
+    asyncio.run(exercise())
+
+
 def test_slot_requires_delivered_confirmation_and_no_extraction():
     async def exercise():
         controller, model = make_interview()
         await invited(controller)
         question = await deliver(controller, 'да')
-        assert question.text == 'Какой вариант вам удобнее: в четверг в два или в пятницу в три?'
+        assert question.text == 'Подскажите, какой вариант времени вам удобнее?'
         question = await deliver(controller, 'пятница')
         assert question.text == 'В пятницу, восемнадцатого декабря, в три часа дня. Всё верно?'
         closing = await controller.reply('да')
-        assert closing.text == 'Отлично, договорились. Спасибо и хорошего дня!'
+        assert closing.text == 'Отлично, договорились: В пятницу, восемнадцатого декабря, в три часа дня. Спасибо и хорошего дня!'
         assert controller.result == {'outcome': 'selected_slot', 'slot': 'В пятницу, восемнадцатого декабря, в три часа дня',
                                      'proposed_time': None, 'closing_drained': False}
         assert not model.extractions
@@ -80,7 +256,7 @@ def test_proposal_partial_correction_and_confirmation():
         assert controller.result['outcome'] == 'unconfirmed'
         controller.delivered(corrected)
         closing = await controller.reply('да')
-        assert closing.text == 'Спасибо. Хорошего дня!'
+        assert closing.text == 'Хорошо, во вторник после четырёх. Спасибо, хорошего дня!'
         assert controller.result['proposed_time'] == 'во вторник после четырёх'
         assert controller.result['outcome'] == 'proposed_time'
         assert model.extractions == ['вторник', 'после трёх', 'после четырёх']
@@ -93,11 +269,15 @@ def test_conditions_pause_then_bounded_uncertainty():
         await invited(controller)
         last = controller.last_question
         conditions = await deliver(controller, 'условия')
-        assert conditions.text == 'Условия работы можно обсудить на собеседовании'
-        assert not conditions.asks_question and controller.last_question == last
-        assert (await deliver(controller, None)).text == 'Какой вариант вам удобнее: в четверг в два или в пятницу в три?'
-        closing = await controller.reply(None)
-        assert closing.terminal and controller.result['outcome'] == 'unconfirmed'
+        assert conditions.text == ('Условия работы можно обсудить на собеседовании. '
+                                   'Подскажите, какой вариант времени вам удобнее?')
+        assert conditions.asks_question and controller.last_question == last
+        for _ in range(5):
+            reply = await deliver(controller, None)
+            assert not reply.terminal and reply.text == 'Подскажите, какой вариант времени вам удобнее?'
+            assert controller.result['outcome'] == 'unconfirmed'
+        await deliver(controller, 'пятница')
+        assert (await controller.reply('да')).terminal
     asyncio.run(exercise())
 
 
@@ -118,12 +298,12 @@ def test_reprompt_does_not_repeat_greeting_or_confirmation(response):
         controller, _ = make_interview()
         await deliver(controller, 'алло')
         reprompt = await deliver(controller, response)
-        assert reprompt.text == 'Вам сейчас удобно говорить?'
+        assert reprompt.text == 'Подскажите, вам сейчас удобно говорить?'
         assert 'Здравствуйте' not in reprompt.text
         await deliver(controller, 'да')
         await deliver(controller, 'пятница')
         reprompt = await deliver(controller, response)
-        assert reprompt.text == 'Подтвердите, пожалуйста: да или нет?'
+        assert reprompt.text == 'Подтвердите, пожалуйста, вам подходит это время?'
         closing = await controller.reply('да')
         assert closing.terminal
         assert controller.result['outcome'] == 'selected_slot'
@@ -137,7 +317,7 @@ def test_proposal_confirmation_reprompt_does_not_repeat_full_question():
         await deliver(controller, 'оба нет')
         await deliver(controller, 'вторник')
         await deliver(controller, 'после трёх')
-        assert (await deliver(controller, None)).text == 'Подтвердите, пожалуйста: да или нет?'
+        assert (await deliver(controller, None)).text == 'Подтвердите, пожалуйста, вам подходит это время?'
         closing = await controller.reply('да')
         assert closing.terminal and controller.result['proposed_time'] == 'во вторник после трёх'
     asyncio.run(exercise())
@@ -192,10 +372,31 @@ def test_counterproposal_from_slot_confirmation_and_extraction_failure():
         assert controller.result['outcome'] == 'unconfirmed'
     asyncio.run(exercise())
 
+def test_numeric_counterproposal_is_spoken_without_changing_result():
+    from sip_audio_service.spoken_numbers import for_speech
+
+    async def exercise():
+        controller, model = make_interview()
+        await invited(controller)
+        await deliver(controller, 'оба нет')
+
+        async def extract(text):
+            return ('во вторник', 'после 3')
+
+        model.proposed_time = extract
+        question = await deliver(controller, 'вторник')
+        assert 'после трёх' in for_speech(question.text)
+        await deliver(controller, 'да')
+        assert controller.result['proposed_time'] == 'во вторник после 3'
+
+    asyncio.run(exercise())
+
 
 @pytest.mark.parametrize('hangup', [False, True])
-def test_audio_discards_speech_started_during_confirmation(tmp_path, monkeypatch, hangup):
+@pytest.mark.parametrize('slow', [False, True])
+def test_audio_discards_speech_started_during_confirmation(tmp_path, monkeypatch, hangup, slow):
     import json
+    from dataclasses import replace
     from types import SimpleNamespace
     from pipecat.processors.frame_processor import FrameProcessor
     from sip_audio_service import record_echo
@@ -206,8 +407,15 @@ def test_audio_discards_speech_started_during_confirmation(tmp_path, monkeypatch
         spoken = []
         classified = []
         feeders = []
+        trace = []
+        classification_started = None
+        notice_at = None
         closing_started = asyncio.Event()
         controller, model = make_interview()
+        controller.settings = replace(controller.settings, slots=(
+            controller.settings.slots[0],
+            InterviewSlot('в пятницу в 3', 'В пятницу, 5 декабря, в 15:30'),
+        ))
 
         class Recognition:
             def __init__(self, *args, **kwargs): pass
@@ -217,7 +425,11 @@ def test_audio_discards_speech_started_during_confirmation(tmp_path, monkeypatch
         class Classifier:
             def __init__(self, *args): pass
             async def classify(self, text, **context):
+                nonlocal classification_started
                 classified.append(text)
+                if slow and text == 'пятница':
+                    classification_started = asyncio.get_running_loop().time()
+                    await asyncio.sleep(2.1)
                 return await model.classify(text, **context)
 
         class Worker:
@@ -225,6 +437,9 @@ def test_audio_discards_speech_started_during_confirmation(tmp_path, monkeypatch
             async def flush_pipeline(self, **kwargs): return True
 
         async def synthesize(url, text):
+            nonlocal notice_at
+            if text == 'Одну минуту, пожалуйста.':
+                notice_at = asyncio.get_running_loop().time()
             spoken.append(text)
             return b'\1\0' * 160
 
@@ -263,17 +478,17 @@ def test_audio_discards_speech_started_during_confirmation(tmp_path, monkeypatch
                     await asyncio.Future()
 
         task = asyncio.create_task(echo._run_dialog(
-            record_echo._WavRecording(tmp_path / 'input.wav', None), 1, drain, None,
+            record_echo._WavRecording(tmp_path / 'input.wav', None), 1, drain, trace,
             lambda *args: None))
         feeders.append(asyncio.create_task(speech('алло', 0)))
         try:
             if hangup:
-                await asyncio.wait_for(closing_started.wait(), 2)
+                await asyncio.wait_for(closing_started.wait(), 5)
                 task.cancel()
                 with pytest.raises(asyncio.CancelledError):
                     await task
             else:
-                await asyncio.wait_for(task, 2)
+                await asyncio.wait_for(task, 5)
         finally:
             for feeder in feeders:
                 feeder.cancel()
@@ -282,7 +497,17 @@ def test_audio_discards_speech_started_during_confirmation(tmp_path, monkeypatch
         result = json.loads((tmp_path / 'interview_result.json').read_text())
         assert result['outcome'] == 'selected_slot'
         assert result['closing_drained'] is not hangup
+        assert result['slot'] == 'В пятницу, 5 декабря, в 15:30'
+        assert any('пятого декабря, в пятнадцать часов тридцать минут' in text for text in spoken)
         assert classified == ['алло', 'да', 'пятница', 'да']
+        selection = next(turn for turn in trace if turn.get('recognized_text') == 'пятница')
+        assert selection['interview']['phase'] == 'offer'
+        assert selection['interview']['intent'] == 'second_slot'
+        assert 'в пятницу в 3' in selection['interview']['last_question']
         assert 'Одну минуту.' not in spoken
+        assert spoken.count('Одну минуту, пожалуйста.') == (1 if slow else 0)
+        assert selection.get('wait_announced', False) is slow
+        if slow:
+            assert notice_at - classification_started >= 1.9
 
     asyncio.run(exercise())

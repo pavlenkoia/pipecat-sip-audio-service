@@ -41,6 +41,7 @@ class FakeProcess:
         self.config_path = Path(args[args.index('--config') + 1])
         self.config = yaml.safe_load(self.config_path.read_text())
         self.directory = Path(self.config['output']['directory'])
+        assert (self.directory / '.trace-next-dialog').is_file()
         self.stopped = False
         os.write(pass_fds[0], b'1')
 
@@ -62,6 +63,8 @@ def _save_result(directory, outcome='selected_slot', status='completed', reason=
         'closing_drained': False,
     }), encoding='utf-8')
     (directory / 'result.json').write_text(json.dumps({'status': status, 'end_reason': reason}), encoding='utf-8')
+    (directory / 'dialog_trace.json').write_text(json.dumps({'turns': [{'recognized_text': 'пятница'}]}))
+    (directory / 'input.wav').write_bytes(b'example audio')
 
 
 def test_complete_call_with_local_sip_and_ami(setup_call, tmp_path, monkeypatch, capsys):
@@ -131,8 +134,16 @@ def test_complete_call_with_local_sip_and_ami(setup_call, tmp_path, monkeypatch,
     assert captured.out == 'Согласовали время: В пятницу\n'
     assert 'PipelineFlushFrame' not in captured.err
     assert processes[0].stopped
-    assert not processes[0].config_path.exists()
-    assert not (tmp_path / 'original').exists()
+    root = processes[0].config_path.parent
+    assert root.stat().st_mode & 0o777 == 0o700
+    assert json.loads((root / 'request.json').read_text())['number'] == '+712345'
+    assert (root / 'request.json').stat().st_mode & 0o777 == 0o600
+    assert (root / 'service.log').exists()
+    assert (root / 'calls/session/interview_result.json').exists()
+    assert (root / 'calls/session/result.json').exists()
+    assert (root / 'calls/session/dialog_trace.json').exists()
+    assert (root / 'calls/session/input.wav').exists()
+    assert str(root) in captured.err
 
 
 @pytest.mark.parametrize('number', ['12@host', '１２３', '+1\r\nAction: Ping'])
@@ -177,7 +188,29 @@ def test_originate_errors_cleanup(setup_call, monkeypatch, capsys, exception, te
     captured = capsys.readouterr()
     assert captured.out == ''
     assert text in captured.err
-    assert processes[0].stopped and not processes[0].config_path.exists()
+    assert processes[0].stopped and processes[0].config_path.exists()
+    assert (processes[0].config_path.parent / 'service.log').exists()
+
+
+def test_missing_trace_reports_failure_and_preserves_result(setup_call, monkeypatch, capsys):
+    processes = []
+    def start(*args, **kwargs):
+        process = FakeProcess(*args, **kwargs)
+        processes.append(process)
+        return process
+    monkeypatch.setattr(call3.subprocess, 'Popen', start)
+
+    def originate(*args, **kwargs):
+        session = processes[0].directory / 'session'
+        _save_result(session)
+        (session / 'dialog_trace.json').unlink()
+
+    monkeypatch.setattr(call3, 'originate', originate)
+    assert call3.main() == 1
+    captured = capsys.readouterr()
+    assert 'Согласовали время: В пятницу' in captured.out
+    assert 'Не удалось сохранить диагностическую трассу' in captured.err
+    assert (processes[0].directory / 'session/interview_result.json').exists()
 
 
 def test_multiple_sessions_are_not_attributed(setup_call, monkeypatch, capsys):
@@ -193,7 +226,9 @@ def test_multiple_sessions_are_not_attributed(setup_call, monkeypatch, capsys):
     monkeypatch.setattr(call3, 'originate', originate)
     assert call3.main() == 1
     assert capsys.readouterr().out == ''
-    assert not processes[0].config_path.exists()
+    assert processes[0].config_path.exists()
+    assert (processes[0].directory / 'one/interview_result.json').exists()
+    assert (processes[0].directory / 'two/interview_result.json').exists()
 
 
 @pytest.mark.parametrize(('outcome', 'status', 'reason', 'message', 'error'), [

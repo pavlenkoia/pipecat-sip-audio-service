@@ -31,6 +31,7 @@ from .dialog import Conversation, DialogLLMSettings, Jev, REMINDER_CHOICE
 from .gigaam import GigaAMStream
 from .interview import INTERVIEW_CHOICE, Interview
 from .reminder import Reminder
+from .spoken_numbers import for_speech
 from .xiaozhi import XiaozhiSession
 
 _Transcriber = GigaAMStream
@@ -41,6 +42,7 @@ _BLOCK_BYTES = _BLOCK_SAMPLES * 2
 _MAX_QUEUED_BLOCKS = 25
 _PIPELINE_FLUSH_TIMEOUT_SECONDS = 5.0
 _MAX_PROMPT_BYTES = _SAMPLE_RATE * 2 * 30
+_INTERVIEW_WAIT_NOTICE_SECONDS = 2.0
 _REMINDER_ECHO_TAIL_SECONDS = 0.4
 
 logger = logging.getLogger(__name__)
@@ -351,6 +353,7 @@ class RecordEcho:
         opening = self.dialog_llm.reminder is not None or self.dialog_llm.interview is not None
         deadline = None
         protected_turn = False
+        wait_announced = False
         loop = asyncio.get_running_loop()
 
         async def stop_response() -> None:
@@ -369,7 +372,8 @@ class RecordEcho:
         async with ClientSession(timeout=ClientTimeout(total=20)) as http:
 
             async def say(text: str) -> None:
-                pcm = await _fetch_silero_prompt(silero_url, text)
+                spoken_text = for_speech(text) if self.dialog_llm.interview is not None else text
+                pcm = await _fetch_silero_prompt(silero_url, spoken_text)
                 if await _queue_pcm(self.worker, self.worker_task, pcm):
                     await _flush_output(self.worker, self.worker_task)
                 await drain_output()
@@ -377,11 +381,15 @@ class RecordEcho:
                     # Let the telephone echo tail pass before accepting a new onset.
                     await asyncio.sleep(_REMINDER_ECHO_TAIL_SECONDS)
 
-            async def announce_wait() -> None:
+            async def announce_wait(phrase: str = 'Одну минуту.') -> None:
+                nonlocal wait_announced
+                if wait_announced:
+                    return
+                wait_announced = True
                 assert reminder is not None
                 if turn is not None:
                     turn['wait_announced'] = True
-                await say('Одну минуту.')
+                await say(phrase)
 
             reminder_settings = self.dialog_llm.reminder
             interview_settings = self.dialog_llm.interview
@@ -401,11 +409,32 @@ class RecordEcho:
 
             async def answer(text: str | None):
                 nonlocal salutation
+                nonlocal wait_announced
+                wait_announced = False
                 if reminder_settings is not None:
                     if salutation is None:
                         salutation = asyncio.create_task(say_salutation())
                     await asyncio.shield(salutation)
-                decision = await reminder.reply(text) if reminder is not None else None
+                notice_task = None
+                notice_started = False
+                if interview_settings is not None and text and text.strip():
+                    async def announce_if_slow() -> None:
+                        nonlocal notice_started
+                        await asyncio.sleep(_INTERVIEW_WAIT_NOTICE_SECONDS)
+                        notice_started = True
+                        await announce_wait('Одну минуту, пожалуйста.')
+                    notice_task = asyncio.create_task(announce_if_slow())
+                try:
+                    decision = await reminder.reply(text) if reminder is not None else None
+                finally:
+                    if notice_task is not None:
+                        if not notice_started or asyncio.current_task().cancelling():
+                            notice_task.cancel()
+                            await asyncio.gather(notice_task, return_exceptions=True)
+                        else:
+                            await notice_task
+                    if turn is not None and interview_settings is not None:
+                        turn['interview'] = reminder.diagnostic
                 reply = decision.text if decision is not None else (
                     greeting if text is None else (
                         await conversation.reply(text) if text else
@@ -445,6 +474,8 @@ class RecordEcho:
                         if event in done:
                             kind, data = event.result()
                             if reminder is not None and response is not None:
+                                if trace is not None and interview_settings is not None:
+                                    trace.append({'event': 'speech_ignored_during_response', 'kind': kind, 'data': data})
                                 protected_turn = True
                                 if kind == 'speech':
                                     speaking = True
@@ -454,6 +485,8 @@ class RecordEcho:
                                 event = asyncio.create_task(recognition.next_event())
                                 continue
                             if protected_turn:
+                                if trace is not None and interview_settings is not None:
+                                    trace.append({'event': 'speech_ignored_after_response', 'kind': kind, 'data': data})
                                 if kind != 'speech':
                                     protected_turn = False
                                     speaking = False

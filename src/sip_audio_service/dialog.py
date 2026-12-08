@@ -1,12 +1,16 @@
 """Text-only model requests for a single telephone conversation."""
 
 from dataclasses import dataclass, field
+import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 import json
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+import math
 import logging
 from typing import Literal, TypedDict
 
-from aiohttp import ClientError, ClientSession, ClientTimeout
+from aiohttp import ClientConnectionError, ClientError, ClientPayloadError, ClientSession, ClientTimeout
 
 _SYSTEM_PROMPT = (
     "Ты голосовой собеседник в телефонном звонке. Отвечай по-русски, кратко, "
@@ -17,6 +21,7 @@ _LOG = logging.getLogger(__name__)
 _JEV_ENDPOINT = "https://api.typesafe.ai/v1/systemone"
 _JEV_MODEL = "jev-1.14.0"
 _JEV_TIMEOUT = ClientTimeout(total=0.8)
+_JEV_RETRY_BACKOFF = (0.5, 1.0)
 _INTENTS = {
     "yes": "Однозначное согласие с заданным вопросом, без условий и сомнений. "
            "В confirm_transfer подходит и утвердительный повтор того же времени без изменений.",
@@ -35,6 +40,8 @@ class ChoiceSpec:
     instructions: str
     criteria: Mapping[str, str]
     decisive: frozenset[str]
+    timeout_seconds: float | None = None
+    max_attempts: int = 1
 
 
 REMINDER_CHOICE = ChoiceSpec(
@@ -50,6 +57,34 @@ REMINDER_CHOICE = ChoiceSpec(
 )
 
 
+def _retry_delay(headers: Mapping[str, str], retry_index: int) -> float:
+    delay = _JEV_RETRY_BACKOFF[min(retry_index, len(_JEV_RETRY_BACKOFF) - 1)]
+    milliseconds = headers.get('retry-after-ms')
+    if milliseconds is not None:
+        try:
+            requested = float(milliseconds) / 1000
+            if math.isfinite(requested) and requested > 0:
+                return max(delay, requested)
+        except ValueError:
+            pass
+    value = headers.get('Retry-After')
+    if value is None:
+        return delay
+    try:
+        try:
+            requested = float(value)
+        except ValueError:
+            when = parsedate_to_datetime(value)
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=timezone.utc)
+            requested = (when - datetime.now(timezone.utc)).total_seconds()
+        if math.isfinite(requested) and requested > 0:
+            return max(delay, requested)
+    except (ValueError, TypeError, OverflowError):
+        pass
+    return delay
+
+
 class Jev:
     """Classify one turn without sending audio or call history."""
 
@@ -57,9 +92,13 @@ class Jev:
         self._http = http
         self._headers = {"Authorization": f"Bearer {api_key}"}
         self._choice = choice
+        self._timeout = (ClientTimeout(total=choice.timeout_seconds)
+                         if choice.timeout_seconds is not None else None)
+        self.last_diagnostic: dict | None = None
 
     async def classify(self, text: str, *, phase: str, last_question: str | None) -> str:
         """Return an intent or `unknown` if the service cannot classify this turn."""
+        self.last_diagnostic = {'status': 'pending'}
         payload = {
             "model": _JEV_MODEL,
             "state": {"utterance": text, "phase": phase, "last_question": last_question},
@@ -68,27 +107,55 @@ class Jev:
                 "criteria": self._choice.criteria,
             }},
         }
-        try:
-            async with self._http.post(
-                _JEV_ENDPOINT, json=payload, headers=self._headers,
-                timeout=_JEV_TIMEOUT, allow_redirects=False,
-            ) as response:
-                if response.status != 200:
-                    _LOG.warning("Jev returned HTTP %d", response.status)
-                    return "unknown"
-                body = await response.json()
-            answer = body["answers"]["intent"]
-            intent = answer["choice"]
-            if answer["type"] != "choice" or not isinstance(intent, str) or intent not in self._choice.criteria:
-                raise ValueError
-            probability = answer["probabilities"][intent]
-            if type(probability) not in (int, float) or not 0 <= probability <= 1:
-                raise ValueError
-        except (ClientError, TimeoutError, ValueError, TypeError, KeyError) as exc:
-            _LOG.warning("Jev classification unavailable (%s)", type(exc).__name__)
-            return "unknown"
-        minimum = 0.8 if intent in self._choice.decisive else 0.65
-        return intent if probability >= minimum else "unknown"
+        attempts = []
+        for index in range(self._choice.max_attempts):
+            self.last_diagnostic = {'status': 'pending', 'attempts': attempts}
+            retry_delay = _JEV_RETRY_BACKOFF[min(index, len(_JEV_RETRY_BACKOFF) - 1)]
+            try:
+                async with self._http.post(
+                    _JEV_ENDPOINT, json=payload, headers=self._headers,
+                    timeout=self._timeout or _JEV_TIMEOUT, allow_redirects=False,
+                ) as response:
+                    if response.status != 200:
+                        failure = {'status': 'http_error', 'http_status': response.status}
+                        retryable = response.status in (408, 429) or 500 <= response.status < 600
+                        if retryable and index < self._choice.max_attempts - 1:
+                            retry_delay = _retry_delay(response.headers, index)
+                        body = None
+                    else:
+                        body = await response.json()
+                        failure = None
+                        retryable = False
+                if failure is None:
+                    answer = body["answers"]["intent"]
+                    intent = answer["choice"]
+                    if answer["type"] != "choice" or not isinstance(intent, str) or intent not in self._choice.criteria:
+                        raise ValueError
+                    probability = answer["probabilities"][intent]
+                    if type(probability) not in (int, float) or not 0 <= probability <= 1:
+                        raise ValueError
+                    minimum = 0.8 if intent in self._choice.decisive else 0.65
+                    accepted = probability >= minimum
+                    attempts.append({'status': 'accepted' if accepted else 'low_probability'})
+                    self.last_diagnostic = {'status': 'accepted' if accepted else 'low_probability',
+                                            'choice': intent, 'probability': probability, 'threshold': minimum,
+                                            'probabilities': answer['probabilities'], 'model': body.get('model'),
+                                            'attempts': attempts}
+                    return intent if accepted else 'unknown'
+            except (ClientConnectionError, ClientPayloadError, TimeoutError) as exc:
+                failure = {'status': 'error', 'error_type': type(exc).__name__}
+                retryable = True
+            except (ClientError, ValueError, TypeError, KeyError) as exc:
+                failure = {'status': 'error', 'error_type': type(exc).__name__}
+                retryable = False
+            attempts.append(failure)
+            self.last_diagnostic = {**failure, 'attempts': attempts}
+            if not retryable or index == self._choice.max_attempts - 1:
+                _LOG.warning("Jev classification unavailable (%s)", failure)
+                return 'unknown'
+            _LOG.warning("Jev temporary failure; retrying (%s)", failure)
+            await asyncio.sleep(retry_delay)
+        raise AssertionError('Jev requires at least one attempt')
 
 
 @dataclass(frozen=True, slots=True)
