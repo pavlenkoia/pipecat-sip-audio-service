@@ -1,16 +1,6 @@
 """Bounded reminder dialogue independent of SIP and audio playback."""
 
-from dataclasses import dataclass
-
-from .dialog import Conversation, Jev, ReminderSettings
-
-
-@dataclass(frozen=True, slots=True)
-class ReminderReply:
-    text: str
-    terminal: bool = False
-    asks_question: bool = False
-    next_state: str | None = None
+from .dialog import Conversation, GuidedReply, Jev, ReminderSettings
 
 
 class Reminder:
@@ -29,7 +19,7 @@ class Reminder:
         self.transfer_retries = 0
         self.result = {"outcome": "unconfirmed", "closing_drained": False}
 
-    async def reply(self, text: str | None) -> ReminderReply:
+    async def reply(self, text: str | None) -> GuidedReply:
         opening = not self.started
         self.started = True
         intent = await self.jev.classify(
@@ -38,12 +28,12 @@ class Reminder:
         ) if text else 'unknown'
         if intent in ("stop", "wrong_number"):
             self.result.update(outcome=intent, closing_drained=False)
-            return ReminderReply(
+            return GuidedReply(
                 "Извините за беспокойство. Всего доброго!", terminal=True)
         if opening:
-            return ReminderReply(self.settings.greeting.removeprefix('Здравствуйте! '), asks_question=True)
+            return GuidedReply(self.settings.greeting.removeprefix('Здравствуйте! '), asks_question=True)
         if self.last_question is None:
-            return ReminderReply(
+            return GuidedReply(
                 f"Напоминаю о встрече {self.settings.meeting}. Всё в силе?",
                 asks_question=True)
         if self.state != 'meeting' or intent in {'reschedule', 'proposed_time'}:
@@ -51,23 +41,23 @@ class Reminder:
         if intent in ("yes", "no"):
             self.result.update(outcome="confirmed" if intent == "yes" else "declined",
                                closing_drained=False)
-            return ReminderReply(
+            return GuidedReply(
                 "Спасибо за подтверждение. До встречи, хорошего дня!" if intent == "yes"
                 else "Поняла, спасибо, что сообщили. Всего доброго!", terminal=True)
         self.result.update(outcome="unconfirmed", closing_drained=False)
         if self.retries >= 1:
-            return ReminderReply(
+            return GuidedReply(
                 "Не удалось получить однозначное подтверждение. Всего доброго!", terminal=True)
         self.retries += 1
         if intent == "time":
-            return ReminderReply(
+            return GuidedReply(
                 f"Встреча {self.settings.meeting}. Всё в силе?",
                 asks_question=True)
-        return ReminderReply(
+        return GuidedReply(
             "Подскажите, встреча остаётся в силе?",
             asks_question=True)
 
-    def delivered(self, reply: ReminderReply) -> None:
+    def delivered(self, reply: GuidedReply) -> None:
         if reply.next_state is not None:
             self.state = reply.next_state
         if reply.asks_question:
@@ -75,11 +65,11 @@ class Reminder:
         if reply.terminal:
             self.result["closing_drained"] = True
 
-    async def _reschedule(self, text: str, intent: str) -> ReminderReply:
+    async def _reschedule(self, text: str, intent: str) -> GuidedReply:
         if self.state == 'confirm_transfer' and intent == 'yes':
             self.result.update(outcome='rescheduled', closing_drained=False,
                                proposed_meeting=f'{self.day} {self.time}', simulated=True)
-            return ReminderReply(
+            return GuidedReply(
                 f'В тестовом режиме встреча перенесена: {self.day} {self.time}. '
                 'Спасибо, всего доброго!', terminal=True)
         self.transfer_retries += 1
@@ -87,16 +77,16 @@ class Reminder:
         self.result.pop('proposed_meeting', None)
         self.result.pop('simulated', None)
         if self.transfer_retries > 4:
-            return ReminderReply('Не удалось подтвердить новый срок. Перенос не выполнен. Всего доброго!', terminal=True)
+            return GuidedReply('Не удалось подтвердить новый срок. Перенос не выполнен. Всего доброго!', terminal=True)
         if self.state == 'confirm_transfer':
             if intent in {'no', 'reschedule'}:
                 self.day = self.time = None
-                return ReminderReply(
+                return GuidedReply(
                     'На какой день и время перенести встречу?', asks_question=True,
                     next_state='collect_transfer',
                 )
             if intent != 'proposed_time':
-                return ReminderReply(self._transfer_question(), asks_question=True)
+                return GuidedReply(self._transfer_question(), asks_question=True)
         self.state = 'collect_transfer'
         day, time = (
             await self.conversation.proposed_time(text) if intent == 'proposed_time' else (None, None)
@@ -109,11 +99,11 @@ class Reminder:
         if time is not None:
             self.time = time
         if self.day and self.time:
-            return ReminderReply(self._transfer_question(), asks_question=True, next_state='confirm_transfer')
+            return GuidedReply(self._transfer_question(), asks_question=True, next_state='confirm_transfer')
         question = ('На какой день перенести встречу?' if self.time else
                     'На какое время перенести встречу?' if self.day else
                     'На какой день и время перенести встречу?')
-        return ReminderReply(question, asks_question=True, next_state='collect_transfer')
+        return GuidedReply(question, asks_question=True, next_state='collect_transfer')
 
     def _transfer_question(self) -> str:
         return f'Переносим встречу: {self.day} {self.time}. Всё верно?'

@@ -8,7 +8,7 @@ from aiohttp.test_utils import TestServer
 from pipecat.processors.frame_processor import FrameProcessor
 
 from sip_audio_service import dialog, record_echo
-from sip_audio_service.dialog import Conversation, DialogLLMSettings, Jev, ReminderSettings
+from sip_audio_service.dialog import Conversation, DialogLLMSettings, Jev, ReminderSettings, REMINDER_CHOICE
 from sip_audio_service.reminder import Reminder
 from sip_audio_service.record_echo import RecordEcho, _WavRecording
 
@@ -186,7 +186,7 @@ def test_jev_uncertainty_reprompts_without_llm(monkeypatch, failure, transfer):
             if failure == 'timeout':
                 monkeypatch.setattr(dialog, '_JEV_TIMEOUT', ClientTimeout(total=0.01))
             conversation = Conversation(DialogLLMSettings(str(server.make_url('/unused-chat')), 'model', 'key'), http)
-            reminder = Reminder(_settings('Тиан', 'завтра в три'), conversation, Jev(http, 'jev-key'))
+            reminder = Reminder(_settings('Тиан', 'завтра в три'), conversation, Jev(http, 'jev-key', REMINDER_CHOICE))
             reminder.delivered(await reminder.reply(None))
             if transfer:
                 reminder.state = 'confirm_transfer'
@@ -302,7 +302,7 @@ def test_transfer_confirmation_uses_jev_in_context_without_llm(monkeypatch):
         app.router.add_post('/systemone', classify)
         async with TestServer(app) as server, ClientSession() as http:
             monkeypatch.setattr(dialog, '_JEV_ENDPOINT', str(server.make_url('/systemone')))
-            reminder = Reminder(_settings('Тиан', 'завтра в три'), None, Jev(http, 'jev-key'))
+            reminder = Reminder(_settings('Тиан', 'завтра в три'), None, Jev(http, 'jev-key', REMINDER_CHOICE))
             reminder.started = True
             reminder.last_question = question
             reminder.state = 'confirm_transfer'

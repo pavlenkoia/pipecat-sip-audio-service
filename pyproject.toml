@@ -14,6 +14,9 @@ dependencies = [
     "websockets>=17.4,<18",
 ]
 
+[project.scripts]
+call3 = "sip_audio_service.call3:main"
+
 [dependency-groups]
 dev = ["pytest>=8,<10"]
 

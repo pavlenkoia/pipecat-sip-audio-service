@@ -4,6 +4,7 @@ from pathlib import Path
 import wave
 
 import pytest
+import yaml
 from sip_audio_service.config import load_settings
 
 
@@ -149,3 +150,157 @@ def test_rejects_unwritable_output_location(
         load_settings(config)
 
 
+
+def _interview_config(tmp_path, monkeypatch):
+    monkeypatch.setenv("DIALOG_LLM_API_KEY", "dialog-key")
+    monkeypatch.setenv("TYPESAFE_API_KEY", "choice-key")
+    return {
+        "scenario": {
+            "gigaam_url": "ws://127.0.0.1/stt",
+            "silero_url": "http://127.0.0.1/tts",
+            "dialog_llm": {
+                "base_url": "http://127.0.0.1/v1",
+                "model": "model",
+                "interview": {
+                    "organization": " Компания ",
+                    "vacancy": " инженера ",
+                    "slots": [
+                        {"offer": " в четверг ", "confirmation": " В четверг в два "},
+                        {"offer": " в пятницу ", "confirmation": " В пятницу в три "},
+                    ],
+                },
+            },
+        },
+        "output": {"directory": str(tmp_path / "calls")},
+    }
+
+
+def test_interview_config_generates_greeting_without_wav(tmp_path, monkeypatch):
+    config = _interview_config(tmp_path, monkeypatch)
+    settings = load_settings(_config(tmp_path, yaml.safe_dump(config, allow_unicode=True)))
+    interview = settings.dialog_llm.interview
+    assert (interview.organization, interview.vacancy) == ("Компания", "инженера")
+    assert [(slot.offer, slot.confirmation) for slot in interview.slots] == [
+        ("в четверг", "В четверг в два"), ("в пятницу", "В пятницу в три")
+    ]
+    assert settings.silero_prompt == (
+        "http://127.0.0.1/tts",
+        "Здравствуйте! Звоню из компании „Компания“. Вам сейчас удобно говорить?",
+    )
+    assert "choice-key" not in repr(interview)
+
+
+@pytest.mark.parametrize("case", [
+    "one_slot", "duplicate_offer", "duplicate_confirmation", "extra_interview",
+    "extra_slot", "empty", "control", "too_long", "reminder", "prompt",
+    "missing_gigaam", "missing_silero", "missing_choice_key", "missing_dialog_key",
+])
+def test_rejects_invalid_interview_config(tmp_path, monkeypatch, case):
+    config = _interview_config(tmp_path, monkeypatch)
+    scenario = config["scenario"]
+    dialog = scenario["dialog_llm"]
+    interview = dialog["interview"]
+    slots = interview["slots"]
+    if case == "one_slot":
+        slots.pop()
+    elif case == "duplicate_offer":
+        slots[1]["offer"] = " В ЧЕТВЕРГ "
+    elif case == "duplicate_confirmation":
+        slots[1]["confirmation"] = " В ЧЕТВЕРГ В ДВА "
+    elif case == "extra_interview":
+        interview["extra"] = "value"
+    elif case == "extra_slot":
+        slots[0]["extra"] = "value"
+    elif case == "empty":
+        interview["vacancy"] = "  "
+    elif case == "control":
+        slots[0]["offer"] = "четверг\nдва"
+    elif case == "too_long":
+        interview["organization"] = "я" * 129
+    elif case == "reminder":
+        dialog["reminder"] = {"meeting": "завтра"}
+    elif case == "prompt":
+        scenario["prompt_text"] = None
+    elif case == "missing_gigaam":
+        del scenario["gigaam_url"]
+    elif case == "missing_silero":
+        del scenario["silero_url"]
+    elif case == "missing_choice_key":
+        monkeypatch.delenv("TYPESAFE_API_KEY")
+    elif case == "missing_dialog_key":
+        monkeypatch.delenv("DIALOG_LLM_API_KEY")
+    with pytest.raises(ValueError):
+        load_settings(_config(tmp_path, yaml.safe_dump(config, allow_unicode=True)))
+
+
+def test_fixed_port_ready_fd_signals_only_after_proxy_ready(monkeypatch):
+    import os
+    import select
+    import sys
+    from types import SimpleNamespace
+    from sip_audio_service import fixed_port
+
+    read_fd, write_fd = os.pipe()
+    monkeypatch.setattr(sys, "argv", ["fixed_port", "--config", "unused", "--ready-fd", str(write_fd)])
+    monkeypatch.setattr(fixed_port, "load_settings", lambda _: SimpleNamespace(
+        sip_net_interface="127.0.0.1", call_timeout_seconds=10))
+    monkeypatch.setattr(fixed_port.signal, "signal", lambda *args: None)
+    monkeypatch.setattr(fixed_port.os, "killpg", lambda *args: None)
+
+    class Probe:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def bind(self, address):
+            pass
+
+    class Process:
+        pid = 123
+        returncode = 1
+
+        def poll(self):
+            return 1
+
+        def wait(self, **kwargs):
+            return 1
+
+    monkeypatch.setattr(fixed_port.socket, "socket", lambda *args: Probe())
+    monkeypatch.setattr(fixed_port.subprocess, "Popen", lambda *args, **kwargs: Process())
+    calls = []
+
+    def wait_for_port(process, address, expected=None):
+        assert not select.select([read_fd], [], [], 0)[0]
+        calls.append(expected)
+        return expected or 40000
+
+    monkeypatch.setattr(fixed_port, "_wait_for_port", wait_for_port)
+    try:
+        assert fixed_port.main() == 1
+        assert calls == [None, 53305]
+        assert os.read(read_fd, 2) == b"1"
+        assert os.read(read_fd, 1) == b""
+    finally:
+        os.close(read_fd)
+
+
+def test_fixed_port_ready_fd_closes_on_startup_failure(monkeypatch):
+    import os
+    import sys
+    from sip_audio_service import fixed_port
+
+    read_fd, write_fd = os.pipe()
+    monkeypatch.setattr(sys, "argv", ["fixed_port", "--config", "unused", "--ready-fd", str(write_fd)])
+    monkeypatch.setattr(fixed_port.signal, "signal", lambda *args: None)
+
+    def fail(_):
+        raise ValueError("invalid config")
+
+    monkeypatch.setattr(fixed_port, "load_settings", fail)
+    try:
+        assert fixed_port.main() == 1
+        assert os.read(read_fd, 1) == b""
+    finally:
+        os.close(read_fd)

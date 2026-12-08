@@ -1,0 +1,227 @@
+import json
+import os
+from pathlib import Path
+import socket
+import sys
+import threading
+
+import pytest
+import yaml
+
+from sip_audio_service import call3
+
+
+@pytest.fixture
+def setup_call(tmp_path, monkeypatch):
+    config = tmp_path / 'interview.yaml'
+    data = {
+        'sip': {'user': 'audio', 'net_interface': '127.0.0.1'},
+        'scenario': {'gigaam_url': 'ws://127.0.0.1:8765',
+                     'silero_url': 'http://127.0.0.1:1234/synthesize',
+                     'dialog_llm': {'base_url': 'https://example.test/v1', 'model': 'test',
+                                    'interview': {'organization': 'Компания', 'vacancy': 'инженера',
+                                                  'slots': [{'offer': 'в четверг', 'confirmation': 'В четверг'},
+                                                            {'offer': 'в пятницу', 'confirmation': 'В пятницу'}]}}},
+        'output': {'directory': str(tmp_path / 'original')},
+    }
+    config.write_text(yaml.safe_dump(data, allow_unicode=True), encoding='utf-8')
+    monkeypatch.setenv('DIALOG_LLM_API_KEY', 'test')
+    monkeypatch.setenv('TYPESAFE_API_KEY', 'test')
+    monkeypatch.setattr(sys, 'argv', ['call3', '+712345', '--config', str(config)])
+    return config
+
+
+class FakeProcess:
+    def __init__(self, args, *, pass_fds, start_new_session, stdout, stderr, env):
+        assert stdout is stderr
+        assert env['LOGURU_LEVEL'] == 'WARNING'
+        assert start_new_session
+        stdout.write('DEBUG PipelineFlushFrame: internal diagnostic\n')
+        stdout.flush()
+        self.config_path = Path(args[args.index('--config') + 1])
+        self.config = yaml.safe_load(self.config_path.read_text())
+        self.directory = Path(self.config['output']['directory'])
+        self.stopped = False
+        os.write(pass_fds[0], b'1')
+
+    def poll(self):
+        return 0 if self.stopped else None
+
+    def terminate(self):
+        assert self.config_path.exists()
+        self.stopped = True
+
+    def wait(self, timeout=None):
+        return 0
+
+
+def _save_result(directory, outcome='selected_slot', status='completed', reason='scenario_complete'):
+    directory.mkdir(exist_ok=True)
+    (directory / 'interview_result.json').write_text(json.dumps({
+        'outcome': outcome, 'slot': 'В пятницу', 'proposed_time': 'во вторник после трёх',
+        'closing_drained': False,
+    }), encoding='utf-8')
+    (directory / 'result.json').write_text(json.dumps({'status': status, 'end_reason': reason}), encoding='utf-8')
+
+
+def test_complete_call_with_local_sip_and_ami(setup_call, tmp_path, monkeypatch, capsys):
+    sip = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sip.bind(('127.0.0.1', 0))
+    sip.settimeout(5)
+    ami = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    ami.bind(('127.0.0.1', 0))
+    ami.listen(1)
+    ami.settimeout(5)
+    credentials = tmp_path / 'ami.json'
+    credentials.write_text(json.dumps({'host': '127.0.0.1', 'port': ami.getsockname()[1],
+                                       'username': 'test', 'password': 'secret'}))
+    sys.argv.extend(['--sip-port', str(sip.getsockname()[1]), '--credentials', str(credentials)])
+    processes = []
+    def start(*args, **kwargs):
+        process = FakeProcess(*args, **kwargs)
+        processes.append(process)
+        return process
+    monkeypatch.setattr(call3.subprocess, 'Popen', start)
+    actions = []
+    errors = []
+
+    def sip_server():
+        try:
+            request, address = sip.recvfrom(65535)
+            call_id = next(line for line in request.split(b'\r\n') if line.startswith(b'Call-ID:'))
+            sip.sendto(b'SIP/2.0 200 OK\r\n' + call_id + b'\r\n\r\n', address)
+        except Exception as exc:
+            errors.append(exc)
+
+    def ami_server():
+        try:
+            connection, _ = ami.accept()
+            with connection, connection.makefile('rb') as stream:
+                connection.sendall(b'Asterisk Call Manager/5.0\r\n')
+                def receive():
+                    fields = {}
+                    while line := stream.readline():
+                        if line == b'\r\n':
+                            return fields
+                        key, value = line.decode().strip().split(': ', 1)
+                        fields[key] = value
+                login = receive()
+                connection.sendall(f"Response: Success\r\nActionID: {login['ActionID']}\r\n\r\n".encode())
+                action = receive()
+                actions.append(action)
+                _save_result(processes[0].directory / 'session')
+                connection.sendall(f"Event: OriginateResponse\r\nResponse: Success\r\nActionID: {action['ActionID']}\r\n\r\n".encode())
+        except Exception as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=sip_server), threading.Thread(target=ami_server)]
+    for thread in threads:
+        thread.start()
+    try:
+        assert call3.main() == 0
+    finally:
+        for thread in threads:
+            thread.join(timeout=6)
+        sip.close()
+        ami.close()
+    assert not errors
+    assert len(actions) == 1
+    assert actions[0]['Channel'] == 'PJSIP/+712345@tg400'
+    captured = capsys.readouterr()
+    assert captured.out == 'Согласовали время: В пятницу\n'
+    assert 'PipelineFlushFrame' not in captured.err
+    assert processes[0].stopped
+    assert not processes[0].config_path.exists()
+    assert not (tmp_path / 'original').exists()
+
+
+@pytest.mark.parametrize('number', ['12@host', '１２３', '+1\r\nAction: Ping'])
+def test_invalid_number_precedes_startup(setup_call, monkeypatch, number):
+    sys.argv[1] = number
+    monkeypatch.setattr(call3.subprocess, 'Popen', lambda *a, **kw: pytest.fail('started process'))
+    with pytest.raises(SystemExit) as exc:
+        call3.main()
+    assert exc.value.code == 2
+
+
+def test_not_ready_never_originates(setup_call, monkeypatch, capsys):
+    class Failed(FakeProcess):
+        def __init__(self, *args, **kwargs):
+            kwargs['stderr'].write('DEBUG internal diagnostic\nFixed-port startup/runtime error: порт занят\n')
+            kwargs['stderr'].flush()
+            self.stopped = True
+    monkeypatch.setattr(call3.subprocess, 'Popen', Failed)
+    monkeypatch.setattr(call3, 'originate', lambda *a, **kw: pytest.fail('originated'))
+    assert call3.main() == 1
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert 'порт занят' in captured.err
+    assert 'DEBUG' not in captured.err
+
+
+@pytest.mark.parametrize(('exception', 'text'), [
+    (call3.OriginateRejected('Reason: 5'), 'Вызов не состоялся: Reason: 5'),
+    (call3.OriginateUncertain('lost'), 'Исход вызова неизвестен. Не повторяйте автоматически'),
+])
+def test_originate_errors_cleanup(setup_call, monkeypatch, capsys, exception, text):
+    processes = []
+    def start(*args, **kwargs):
+        process = FakeProcess(*args, **kwargs)
+        processes.append(process)
+        return process
+    monkeypatch.setattr(call3.subprocess, 'Popen', start)
+    def fail(*args, **kwargs):
+        raise exception
+    monkeypatch.setattr(call3, 'originate', fail)
+    assert call3.main() == 1
+    captured = capsys.readouterr()
+    assert captured.out == ''
+    assert text in captured.err
+    assert processes[0].stopped and not processes[0].config_path.exists()
+
+
+def test_multiple_sessions_are_not_attributed(setup_call, monkeypatch, capsys):
+    processes = []
+    def start(*args, **kwargs):
+        process = FakeProcess(*args, **kwargs)
+        processes.append(process)
+        return process
+    monkeypatch.setattr(call3.subprocess, 'Popen', start)
+    def originate(*args, **kwargs):
+        _save_result(processes[0].directory / 'one')
+        _save_result(processes[0].directory / 'two')
+    monkeypatch.setattr(call3, 'originate', originate)
+    assert call3.main() == 1
+    assert capsys.readouterr().out == ''
+    assert not processes[0].config_path.exists()
+
+
+@pytest.mark.parametrize(('outcome', 'status', 'reason', 'message', 'error'), [
+    ('busy', 'completed', 'scenario_complete', 'Сейчас неудобно говорить', False),
+    ('unconfirmed', 'interrupted', 'remote_hangup', 'Разговор прерван, не договорились', False),
+    ('selected_slot', 'interrupted', 'remote_hangup', 'Согласовали время: В пятницу', False),
+    ('selected_slot', 'failed', 'error', 'Согласовали время: В пятницу', True),
+    ('unconfirmed', 'interrupted', 'timeout', '', True),
+    ('proposed_time', 'completed', 'scenario_complete', 'Собеседник предложил: во вторник после трёх', False),
+])
+def test_result_outcomes(tmp_path, outcome, status, reason, message, error):
+    _save_result(tmp_path, outcome, status, reason)
+    actual, failure = call3._result(tmp_path)
+    assert actual == message
+    assert bool(failure) is error
+
+
+@pytest.mark.parametrize('value', ['', '   ', None])
+def test_missing_selected_time_is_an_error(tmp_path, value):
+    _save_result(tmp_path)
+    (tmp_path / 'interview_result.json').write_text(
+        json.dumps({'outcome': 'selected_slot', 'slot': value}), encoding='utf-8')
+    with pytest.raises(ValueError):
+        call3._result(tmp_path)
+
+
+def test_corrupt_result_does_not_expose_temporary_path(tmp_path):
+    _save_result(tmp_path)
+    (tmp_path / 'interview_result.json').write_text('{', encoding='utf-8')
+    with pytest.raises(ValueError, match='повреждён'):
+        call3._result(tmp_path)

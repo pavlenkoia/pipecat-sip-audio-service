@@ -54,6 +54,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Run SIP service on a stable forwarded UDP port")
     parser.add_argument("--config", required=True)
     parser.add_argument("--port", type=int, default=53305)
+    parser.add_argument("--ready-fd", type=int, help=argparse.SUPPRESS)
     args = parser.parse_args()
     service = proxy = None
     stopping = False
@@ -88,6 +89,10 @@ def main() -> int:
             start_new_session=True,
         )
         _wait_for_port(proxy, address, args.port)
+        if args.ready_fd is not None:
+            os.write(args.ready_fd, b'1')
+            os.close(args.ready_fd)
+            args.ready_fd = None
         print(f"SIP fixed UDP port {address}:{args.port} -> {internal_port}", file=sys.stderr, flush=True)
         while not stopping:
             if service.poll() is not None:
@@ -100,6 +105,8 @@ def main() -> int:
         print(f"Fixed-port startup/runtime error: {exc}", file=sys.stderr, flush=True)
         return 1
     finally:
+        if args.ready_fd is not None:
+            os.close(args.ready_fd)
         if proxy is not None:
             try:
                 os.killpg(proxy.pid, signal.SIGTERM)

@@ -10,10 +10,23 @@ import socket
 import sys
 import time
 import uuid
+from collections.abc import Callable
 
 
 class CallError(Exception):
     """The call could not be initiated or its outcome is unknown."""
+
+
+class OriginateUncertain(CallError):
+    """Sending began, but the outcome could not be determined."""
+
+
+class OriginateRejected(CallError):
+    """Asterisk explicitly rejected the call."""
+
+
+class AmbiguousSession(CallError):
+    """More than one new session prevents attribution."""
 
 
 def _check_sip(host: str, port: int, user: str) -> None:
@@ -69,26 +82,87 @@ def _credentials(path: Path) -> tuple[str, int, str, str]:
     return host, port, username, password
 
 
-def _wait_for_recording(directory: Path, previous: set[Path], timeout: float = 630) -> None:
-    """Report a new completed session; attribution assumes calls do not overlap."""
+def wait_for_session(directory: Path, previous: set[Path], timeout: float = 630) -> Path | None:
+    """Find a completed session, assuming no overlapping calls."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         new = {path for path in directory.iterdir() if path.is_dir()} - previous
         if len(new) > 1:
-            print('Найдено несколько новых вызовов; определить запись невозможно.')
-            return
+            raise AmbiguousSession('Найдено несколько новых вызовов; определить запись невозможно.')
         if new:
             session = next(iter(new))
-            result_file = session / 'result.json'
-            if result_file.is_file():
-                result = json.loads(result_file.read_text(encoding='utf-8'))
-                if result.get('recording_path') == 'input.wav' and (session / 'input.wav').is_file():
-                    print(f'Запись: {(session / "input.wav").resolve()}')
-                else:
-                    print('Запись отсутствует: аудиосценарий не сохранил WAV.')
-                return
+            if (session / 'result.json').is_file():
+                return session
         time.sleep(0.2)
-    print('Результат вызова не появился за отведённое время; запись не найдена.')
+    return None
+
+
+def _wait_for_recording(directory: Path, previous: set[Path], timeout: float = 630) -> None:
+    try:
+        session = wait_for_session(directory, previous, timeout)
+    except AmbiguousSession as exc:
+        print(exc)
+        return
+    if session is None:
+        print('Результат вызова не появился за отведённое время; запись не найдена.')
+        return
+    result = json.loads((session / 'result.json').read_text(encoding='utf-8'))
+    if result.get('recording_path') == 'input.wav' and (session / 'input.wav').is_file():
+        print(f'Запись: {(session / "input.wav").resolve()}')
+    else:
+        print('Запись отсутствует: аудиосценарий не сохранил WAV.')
+
+
+def originate(number: str, *, credentials: Path, sip_host: str, sip_port: int,
+              sip_user: str, report: Callable[[str], None]) -> None:
+    sent_originate = False
+    try:
+        host, port, username, password = _credentials(credentials)
+        _check_sip(sip_host, sip_port, sip_user)
+        with socket.create_connection((host, port), timeout=5) as sock:
+            sock.settimeout(40)
+            with sock.makefile('rb') as stream:
+                greeting = stream.readline(65537)
+                if not greeting.startswith(b'Asterisk Call Manager/'):
+                    raise CallError('Некорректное приветствие AMI')
+                login_id = uuid.uuid4().hex
+                _send(sock, {'Action': 'Login', 'ActionID': login_id, 'Username': username,
+                             'Secret': password, 'Events': 'on'})
+                while True:
+                    msg = _read_message(stream)
+                    if msg.get('actionid') == login_id and 'response' in msg:
+                        if msg['response'].lower() != 'success':
+                            raise CallError('Авторизация AMI отклонена')
+                        break
+                action_id = uuid.uuid4().hex
+                # A partial send can already have reached Asterisk.
+                sent_originate = True
+                _send(sock, {'Action': 'Originate', 'ActionID': action_id,
+                             'Channel': f'PJSIP/{number}@tg400',
+                             'Context': 'stand-pipecat-bridge', 'Exten': 's', 'Priority': '1',
+                             'Timeout': '30000', 'Async': 'true'})
+                report(f'Запрос отправлен. ActionID: {action_id}')
+                while True:
+                    msg = _read_message(stream)
+                    if msg.get('actionid') != action_id:
+                        continue
+                    if msg.get('event', '').lower() == 'originateresponse':
+                        if msg.get('response', '').lower() != 'success':
+                            raise OriginateRejected(f"Originate завершился неудачей (Reason: {msg.get('reason', 'неизвестно')})")
+                        report('Asterisk сообщил об успешном Originate; ожидается завершение аудиосценария.')
+                        return
+                    if 'response' in msg:
+                        if msg['response'].lower() != 'success':
+                            raise OriginateRejected('Asterisk отклонил Originate')
+                        report('Asterisk принял запрос; ожидается результат звонка.')
+    except OriginateRejected:
+        raise
+    except (OSError, KeyError, TypeError, ValueError, CallError) as exc:
+        if sent_originate:
+            raise OriginateUncertain(str(exc)) from exc
+        if isinstance(exc, CallError):
+            raise
+        raise CallError(str(exc)) from exc
 
 
 def main() -> int:
@@ -106,53 +180,19 @@ def main() -> int:
         parser.error('номер должен содержать только цифры и необязательный ведущий +')
     if not re.fullmatch(r'[A-Za-z0-9_.-]+', args.sip_user) or not 1 <= args.sip_port <= 65535:
         parser.error('некорректный SIP user или порт')
-    sent_originate = False
+    originated = False
     try:
-        host, port, username, password = _credentials(args.credentials)
-        _check_sip(args.sip_host, args.sip_port, args.sip_user)
         output_directory = args.output_dir.resolve()
         previous_sessions = {path for path in output_directory.iterdir() if path.is_dir()}
-        with socket.create_connection((host, port), timeout=5) as sock:
-            sock.settimeout(40)
-            stream = sock.makefile('rb')
-            with stream:
-                greeting = stream.readline(65537)
-                if not greeting.startswith(b'Asterisk Call Manager/'):
-                    raise CallError('Некорректное приветствие AMI')
-                login_id = uuid.uuid4().hex
-                _send(sock, {'Action': 'Login', 'ActionID': login_id, 'Username': username,
-                             'Secret': password, 'Events': 'on'})
-                while True:
-                    msg = _read_message(stream)
-                    if msg.get('actionid') == login_id and 'response' in msg:
-                        if msg['response'].lower() != 'success':
-                            raise CallError('Авторизация AMI отклонена')
-                        break
-                action_id = uuid.uuid4().hex
-                # Once sending begins, a failure cannot establish whether Asterisk executed it.
-                sent_originate = True
-                _send(sock, {'Action': 'Originate', 'ActionID': action_id,
-                             'Channel': f'PJSIP/{args.number}@tg400',
-                             'Context': 'stand-pipecat-bridge', 'Exten': 's', 'Priority': '1',
-                             'Timeout': '30000', 'Async': 'true'})
-                print(f'Запрос отправлен. ActionID: {action_id}', flush=True)
-                while True:
-                    msg = _read_message(stream)
-                    if msg.get('actionid') != action_id:
-                        continue
-                    if msg.get('event', '').lower() == 'originateresponse':
-                        if msg.get('response', '').lower() != 'success':
-                            raise CallError(f"Originate завершился неудачей (Reason: {msg.get('reason', 'неизвестно')})")
-                        print('Asterisk сообщил об успешном Originate; ожидается завершение аудиосценария.', flush=True)
-                        _wait_for_recording(output_directory, previous_sessions)
-                        return 0
-                    if 'response' in msg:
-                        if msg['response'].lower() != 'success':
-                            raise CallError('Asterisk отклонил Originate')
-                        print('Asterisk принял запрос; ожидается результат звонка.', flush=True)
+        originate(args.number, credentials=args.credentials, sip_host=args.sip_host,
+                  sip_port=args.sip_port, sip_user=args.sip_user,
+                  report=lambda message: print(message, flush=True))
+        originated = True
+        _wait_for_recording(output_directory, previous_sessions)
+        return 0
     except (OSError, KeyError, TypeError, ValueError, CallError) as exc:
         print(f'Ошибка: {exc}', file=sys.stderr)
-        if sent_originate:
+        if originated or isinstance(exc, (OriginateUncertain, OriginateRejected)):
             print('Не повторяйте автоматически: звонок мог быть выполнен.', file=sys.stderr)
         return 1
 

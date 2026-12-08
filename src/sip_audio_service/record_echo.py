@@ -27,8 +27,9 @@ from pipecat.transports.sip.transport import SIPTransport
 from pipecat.utils.asyncio.task_manager import TaskManager
 from pipecat.workers.base_worker import WorkerParams
 
-from .dialog import Conversation, DialogLLMSettings, Jev
+from .dialog import Conversation, DialogLLMSettings, Jev, REMINDER_CHOICE
 from .gigaam import GigaAMStream
+from .interview import INTERVIEW_CHOICE, Interview
 from .reminder import Reminder
 from .xiaozhi import XiaozhiSession
 
@@ -347,7 +348,7 @@ class RecordEcho:
         speaking = False
         prompt = True
         reminder = None
-        opening = self.dialog_llm.reminder is not None
+        opening = self.dialog_llm.reminder is not None or self.dialog_llm.interview is not None
         deadline = None
         protected_turn = False
         loop = asyncio.get_running_loop()
@@ -383,19 +384,24 @@ class RecordEcho:
                 await say('Одну минуту.')
 
             reminder_settings = self.dialog_llm.reminder
+            interview_settings = self.dialog_llm.interview
             conversation = Conversation(
-                self.dialog_llm, http, before_request=announce_wait if reminder_settings else None,
+                self.dialog_llm, http,
+                before_request=announce_wait if opening else None,
             )
             if reminder_settings is not None:
-                reminder = Reminder(reminder_settings, conversation, Jev(http, reminder_settings.jev_api_key))
+                reminder = Reminder(reminder_settings, conversation, Jev(http, reminder_settings.jev_api_key, REMINDER_CHOICE))
                 deadline = loop.time() + reminder_settings.opening_wait_seconds
+            elif interview_settings is not None:
+                reminder = Interview(interview_settings, conversation, Jev(http, interview_settings.jev_api_key, INTERVIEW_CHOICE))
+                deadline = loop.time() + 2.5
 
             async def say_salutation() -> None:
                 await say('Здравствуйте!')
 
             async def answer(text: str | None):
                 nonlocal salutation
-                if reminder is not None:
+                if reminder_settings is not None:
                     if salutation is None:
                         salutation = asyncio.create_task(say_salutation())
                     await asyncio.shield(salutation)
@@ -504,7 +510,9 @@ class RecordEcho:
                     if turn is not None and turn['end_sample'] is None:
                         turn['end_sample'] = recording._written_samples
                     if reminder is not None:
-                        result_path = recording.path.with_name('reminder_result.json')
+                        result_path = recording.path.with_name(
+                            'interview_result.json' if interview_settings is not None else 'reminder_result.json'
+                        )
                         fd = os.open(result_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
                         with os.fdopen(fd, 'w', encoding='utf-8') as stream:
                             json.dump(reminder.result, stream, ensure_ascii=False)

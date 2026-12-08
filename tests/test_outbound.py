@@ -17,7 +17,7 @@ def test_rejects_invalid_phone_before_network(number, tmp_path):
     assert 'номер должен содержать' in result.stderr
 
 
-@pytest.mark.parametrize('outcome', ['recording', 'no_recording', 'disconnect'])
+@pytest.mark.parametrize('outcome', ['recording', 'no_recording', 'disconnect', 'rejected'])
 def test_originate_tracks_action_and_never_retries(tmp_path, outcome):
     sip = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sip.bind(('127.0.0.1', 0))
@@ -63,7 +63,9 @@ def test_originate_tracks_action_and_never_retries(tmp_path, outcome):
                 conn.sendall(f"Response: Success\r\nActionID: {login['ActionID']}\r\n\r\n".encode())
                 call = read_action()
                 actions.append(call)
-                if outcome != 'disconnect':
+                if outcome == 'rejected':
+                    conn.sendall(f"Event: OriginateResponse\r\nResponse: Failure\r\nActionID: {call['ActionID']}\r\nReason: 5\r\n\r\n".encode())
+                elif outcome != 'disconnect':
                     conn.sendall(b'Event: Newchannel\r\nActionID: unrelated\r\n\r\n')
                     conn.sendall(f"Response: Success\r\nActionID: {call['ActionID']}\r\n\r\n".encode())
                     conn.sendall(f"Event: OriginateResponse\r\nResponse: Success\r\nActionID: {call['ActionID']}\r\nReason: 4\r\n\r\n".encode())
@@ -96,6 +98,10 @@ def test_originate_tracks_action_and_never_retries(tmp_path, outcome):
         if outcome == 'disconnect':
             assert result.returncode == 1
             assert 'Не повторяйте автоматически' in result.stderr
+        elif outcome == 'rejected':
+            assert result.returncode == 1
+            assert 'Reason: 5' in result.stderr
+            assert 'Не повторяйте автоматически' in result.stderr
         else:
             assert result.returncode == 0
             assert 'успешном Originate' in result.stdout
@@ -117,3 +123,18 @@ def test_waiting_reports_missing_and_ambiguous_results(tmp_path, capsys):
     (tmp_path / 'two').mkdir()
     _wait_for_recording(tmp_path, set(), timeout=1)
     assert 'определить запись невозможно' in capsys.readouterr().out
+
+
+def test_wait_for_session_requires_completion_and_rejects_ambiguity(tmp_path):
+    from sip_audio_service.outbound import AmbiguousSession, wait_for_session
+
+    old = tmp_path / 'old'
+    old.mkdir()
+    new = tmp_path / 'new'
+    new.mkdir()
+    assert wait_for_session(tmp_path, {old}, timeout=0.01) is None
+    (new / 'result.json').write_text('{}')
+    assert wait_for_session(tmp_path, {old}, timeout=1) == new
+    (tmp_path / 'other').mkdir()
+    with pytest.raises(AmbiguousSession):
+        wait_for_session(tmp_path, {old}, timeout=1)

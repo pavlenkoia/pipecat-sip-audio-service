@@ -9,12 +9,13 @@ import os
 from pathlib import Path
 import tempfile
 import wave
+import unicodedata
 from typing import Any
 from urllib.parse import urlsplit
 
 import yaml
 
-from .dialog import DialogLLMSettings, ReminderSettings
+from .dialog import DialogLLMSettings, InterviewSettings, InterviewSlot, ReminderSettings
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,6 +101,19 @@ def _bearer_key(name: str) -> str:
     return key
 
 
+def _interview_text(value: Any, name: str) -> str:
+    if not isinstance(value, str) or any(unicodedata.category(char) == "Cc" for char in value):
+        raise ValueError(f"{name} must be non-empty text without control characters, up to 256 UTF-8 bytes")
+    text = value.strip()
+    try:
+        valid = bool(text) and len(text.encode("utf-8")) <= 256
+    except UnicodeEncodeError:
+        valid = False
+    if not valid:
+        raise ValueError(f"{name} must be non-empty text without control characters, up to 256 UTF-8 bytes")
+    return text
+
+
 def _dialog_settings(value: Any) -> DialogLLMSettings | None:
     if value is None:
         return None
@@ -114,6 +128,8 @@ def _dialog_settings(value: Any) -> DialogLLMSettings | None:
     if effort is not None and (not isinstance(effort, str) or not effort.strip()):
         raise ValueError("scenario.dialog_llm.reasoning_effort must be a non-empty string or null")
     key = _bearer_key("DIALOG_LLM_API_KEY")
+    if dialog.get("reminder") is not None and dialog.get("interview") is not None:
+        raise ValueError("scenario.dialog_llm.reminder and interview cannot be combined")
     reminder = None
     if dialog.get('reminder') is not None:
         values = _mapping(dialog['reminder'], 'scenario.dialog_llm.reminder')
@@ -132,7 +148,35 @@ def _dialog_settings(value: Any) -> DialogLLMSettings | None:
             ),
             jev_api_key=_bearer_key("TYPESAFE_API_KEY"),
         )
-    return DialogLLMSettings(f"{base_url.rstrip('/')}/chat/completions", model, key, effort, reminder)
+    interview = None
+    if dialog.get("interview") is not None:
+        name = "scenario.dialog_llm.interview"
+        values = _mapping(dialog["interview"], name)
+        if set(values) != {"organization", "vacancy", "slots"}:
+            raise ValueError(f"{name} requires only organization, vacancy and slots")
+        organization = _interview_text(values["organization"], f"{name}.organization")
+        vacancy = _interview_text(values["vacancy"], f"{name}.vacancy")
+        slots = values["slots"]
+        if not isinstance(slots, list) or len(slots) != 2:
+            raise ValueError(f"{name}.slots must contain exactly two slots")
+        parsed_slots = []
+        for index, slot in enumerate(slots):
+            slot_name = f"{name}.slots[{index}]"
+            slot = _mapping(slot, slot_name)
+            if set(slot) != {"offer", "confirmation"}:
+                raise ValueError(f"{slot_name} requires only offer and confirmation")
+            parsed_slots.append(InterviewSlot(
+                _interview_text(slot["offer"], f"{slot_name}.offer"),
+                _interview_text(slot["confirmation"], f"{slot_name}.confirmation"),
+            ))
+        if (parsed_slots[0].offer.casefold() == parsed_slots[1].offer.casefold()
+                or parsed_slots[0].confirmation.casefold() == parsed_slots[1].confirmation.casefold()):
+            raise ValueError(f"{name}.slots must have distinct offers and confirmations")
+        interview = InterviewSettings(
+            organization, vacancy, (parsed_slots[0], parsed_slots[1]),
+            _bearer_key("TYPESAFE_API_KEY"),
+        )
+    return DialogLLMSettings(f"{base_url.rstrip('/')}/chat/completions", model, key, effort, reminder, interview)
 
 
 def _validate_output_directory(path: Path) -> None:
@@ -207,6 +251,10 @@ def load_settings(path: str | Path) -> Settings:
         if prompt_text is not None:
             raise ValueError('reminder generates its greeting; remove scenario.prompt_text')
         prompt_text = dialog_llm.reminder.greeting
+    if dialog_llm is not None and dialog_llm.interview is not None:
+        if "prompt_text" in scenario:
+            raise ValueError('interview generates its greeting; remove scenario.prompt_text')
+        prompt_text = f'Здравствуйте! Звоню из компании „{dialog_llm.interview.organization}“. Вам сейчас удобно говорить?'
     if silero_url is not None or prompt_text is not None:
         if (silero_url is None or not isinstance(prompt_text, str)
                 or not prompt_text.strip() or len(prompt_text.encode()) > 4096):
