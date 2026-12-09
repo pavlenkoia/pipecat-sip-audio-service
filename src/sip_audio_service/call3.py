@@ -51,24 +51,15 @@ def _stop_process(process: subprocess.Popen) -> None:
         process.wait()
 
 
-def _interview_result(session: Path) -> dict:
+def _result(session: Path) -> tuple[str, str | None]:
     try:
+        with (session / 'result.json').open(encoding='utf-8') as stream:
+            technical = json.load(stream)
         with (session / 'interview_result.json').open(encoding='utf-8') as stream:
             interview = json.load(stream)
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise ValueError('отсутствует или повреждён результат вызова') from exc
-    if not isinstance(interview, dict):
-        raise ValueError('неверный формат результата вызова')
-    return interview
-
-
-def _result(session: Path, interview: dict) -> tuple[str, str | None]:
-    try:
-        with (session / 'result.json').open(encoding='utf-8') as stream:
-            technical = json.load(stream)
-    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-        raise ValueError('отсутствует или повреждён результат вызова') from exc
-    if not isinstance(technical, dict):
+    if not isinstance(technical, dict) or not isinstance(interview, dict):
         raise ValueError('неверный формат результата вызова')
     outcome = interview.get('outcome')
     messages = {
@@ -76,7 +67,7 @@ def _result(session: Path, interview: dict) -> tuple[str, str | None]:
         'not_interested': 'Собеседование не интересует',
         'wrong_number': 'Ошиблись номером',
         'stop': 'Собеседник попросил прекратить разговор',
-        'do_not_call': 'Собеседник попросил больше не звонить; запрет сохранён',
+        'do_not_call': 'Собеседник попросил больше не звонить',
         'unconfirmed': 'Не договорились',
     }
     if outcome in ('selected_slot', 'proposed_time'):
@@ -125,13 +116,6 @@ def main() -> int:
         for sig in (signal.SIGINT, signal.SIGTERM):
             old_handlers[sig] = signal.signal(sig, interrupt)
         with ExitStack() as stack:
-            blocked = Path.home() / '.config/sip-audio-service/do-not-call' / args.number.lstrip('+')
-            try:
-                blocked.lstat()
-            except FileNotFoundError:
-                pass
-            else:
-                raise CallError('Собеседник попросил больше не звонить; вызов не выполнен')
             with args.config.open(encoding='utf-8') as stream:
                 config = yaml.safe_load(stream)
             if not isinstance(config, dict):
@@ -200,11 +184,7 @@ def main() -> int:
             session = wait_for_session(settings.output_directory, set(), timeout=settings.call_timeout_seconds + 30)
             if session is None:
                 raise CallError('Результат вызова не появился за отведённое время')
-            interview = _interview_result(session)
-            if interview.get('outcome') == 'do_not_call':
-                blocked.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-                blocked.touch(mode=0o600)
-            message, error = _result(session, interview)
+            message, error = _result(session)
             if message:
                 print(message)
             if error:

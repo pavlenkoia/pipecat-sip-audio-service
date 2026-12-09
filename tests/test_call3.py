@@ -232,40 +232,37 @@ def test_multiple_sessions_are_not_attributed(setup_call, monkeypatch, capsys):
     assert (processes[0].directory / 'two/interview_result.json').exists()
 
 
-@pytest.mark.parametrize('outcome', ['do_not_call', 'stop'])
-def test_only_future_call_opt_out_blocks_the_next_call(setup_call, monkeypatch, capsys, outcome):
+def test_do_not_call_is_a_result_and_does_not_block_redial(setup_call, monkeypatch, capsys):
     processes = []
+    calls = []
 
     def start(*args, **kwargs):
         process = FakeProcess(*args, **kwargs)
         processes.append(process)
         return process
 
-    def originate(*args, **kwargs):
-        session = processes[-1].directory / 'session'
-        _save_result(session, outcome, status='interrupted', reason='remote_hangup')
-        (session / 'dialog_trace.json').unlink()
+    def originate(number, **kwargs):
+        calls.append(number)
+        if len(calls) == 1:
+            _save_result(processes[-1].directory / 'session', 'do_not_call',
+                         status='interrupted', reason='remote_hangup')
+        else:
+            _save_result(processes[-1].directory / 'session')
 
     monkeypatch.setattr(call3.subprocess, 'Popen', start)
     monkeypatch.setattr(call3, 'originate', originate)
-    assert call3.main() == 1  # Missing trace, even though the outcome is known.
-    first = capsys.readouterr()
-    assert ('запрет сохранён' in first.out) is (outcome == 'do_not_call')
+    assert call3.main() == 0
+    assert capsys.readouterr().out == 'Собеседник попросил больше не звонить\n'
+    result = processes[0].directory / 'session/interview_result.json'
+    assert json.loads(result.read_text())['outcome'] == 'do_not_call'
 
-    alternate = setup_call.with_name('alternate.yaml')
-    config = yaml.safe_load(setup_call.read_text())
-    config['output']['directory'] = str(alternate.with_suffix(''))
-    alternate.write_text(yaml.safe_dump(config), encoding='utf-8')
-    sys.argv[3] = str(alternate)
-    sys.argv[1] = '712345'
-    assert call3.main() == 1
-    second = capsys.readouterr()
-    assert ('вызов не выполнен' in second.err) is (outcome == 'do_not_call')
-    assert len(processes) == (1 if outcome == 'do_not_call' else 2)
-
-    sys.argv[1] = '+712346'
-    assert call3.main() == 1
-    assert len(processes) == (2 if outcome == 'do_not_call' else 3)
+    legacy_directory = Path.home() / '.config/sip-audio-service/do-not-call'
+    assert not legacy_directory.exists()
+    legacy_directory.mkdir(parents=True)
+    (legacy_directory / '712345').touch()
+    assert call3.main() == 0
+    assert calls == ['+712345', '+712345']
+    assert capsys.readouterr().out == 'Согласовали время: В пятницу\n'
 
 
 @pytest.mark.parametrize(('outcome', 'status', 'reason', 'message', 'error'), [
@@ -278,7 +275,7 @@ def test_only_future_call_opt_out_blocks_the_next_call(setup_call, monkeypatch, 
 ])
 def test_result_outcomes(tmp_path, outcome, status, reason, message, error):
     _save_result(tmp_path, outcome, status, reason)
-    actual, failure = call3._result(tmp_path, call3._interview_result(tmp_path))
+    actual, failure = call3._result(tmp_path)
     assert actual == message
     assert bool(failure) is error
 
@@ -289,11 +286,11 @@ def test_missing_selected_time_is_an_error(tmp_path, value):
     (tmp_path / 'interview_result.json').write_text(
         json.dumps({'outcome': 'selected_slot', 'slot': value}), encoding='utf-8')
     with pytest.raises(ValueError):
-        call3._result(tmp_path, call3._interview_result(tmp_path))
+        call3._result(tmp_path)
 
 
 def test_corrupt_result_does_not_expose_temporary_path(tmp_path):
     _save_result(tmp_path)
     (tmp_path / 'interview_result.json').write_text('{', encoding='utf-8')
     with pytest.raises(ValueError, match='повреждён'):
-        call3._interview_result(tmp_path)
+        call3._result(tmp_path)
