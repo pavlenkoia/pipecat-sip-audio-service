@@ -63,7 +63,9 @@ def _save_result(directory, outcome='selected_slot', status='completed', reason=
         'closing_drained': False,
     }), encoding='utf-8')
     (directory / 'result.json').write_text(json.dumps({'status': status, 'end_reason': reason}), encoding='utf-8')
-    (directory / 'dialog_trace.json').write_text(json.dumps({'turns': [{'recognized_text': 'пятница'}]}))
+    (directory / 'dialog_trace.json').write_text(json.dumps({'turns': [
+        {'recognized_text': 'пятница', 'reply_text': 'В пятницу, верно?', 'reply_drained': True}
+    ]}), encoding='utf-8')
     (directory / 'input.wav').write_bytes(b'example audio')
 
 
@@ -131,7 +133,8 @@ def test_complete_call_with_local_sip_and_ami(setup_call, tmp_path, monkeypatch,
     assert len(actions) == 1
     assert actions[0]['Channel'] == 'PJSIP/+712345@tg400'
     captured = capsys.readouterr()
-    assert captured.out == 'Согласовали время: В пятницу\n'
+    assert captured.out == ('Согласовали время: В пятницу\nДиалог (автоматическое распознавание):\n'
+                            'Собеседник (распознавание): пятница\nБот: В пятницу, верно?\n')
     assert 'PipelineFlushFrame' not in captured.err
     assert processes[0].stopped
     root = processes[0].config_path.parent
@@ -209,8 +212,28 @@ def test_missing_trace_reports_failure_and_preserves_result(setup_call, monkeypa
     assert call3.main() == 1
     captured = capsys.readouterr()
     assert 'Согласовали время: В пятницу' in captured.out
-    assert 'Не удалось сохранить диагностическую трассу' in captured.err
+    assert 'Не удалось прочитать диагностическую трассу' in captured.err
     assert (processes[0].directory / 'session/interview_result.json').exists()
+
+
+def test_failed_call_still_prints_available_dialogue(setup_call, monkeypatch, capsys):
+    processes = []
+
+    def start(*args, **kwargs):
+        process = FakeProcess(*args, **kwargs)
+        processes.append(process)
+        return process
+
+    def originate(*args, **kwargs):
+        _save_result(processes[0].directory / 'session', 'unconfirmed', 'failed', 'error')
+
+    monkeypatch.setattr(call3.subprocess, 'Popen', start)
+    monkeypatch.setattr(call3, 'originate', originate)
+    assert call3.main() == 1
+    captured = capsys.readouterr()
+    assert 'Собеседник (распознавание): пятница' in captured.out
+    assert 'Бот: В пятницу, верно?' in captured.out
+    assert 'Техническая ошибка вызова: error' in captured.err
 
 
 def test_multiple_sessions_are_not_attributed(setup_call, monkeypatch, capsys):
@@ -251,7 +274,9 @@ def test_do_not_call_is_a_result_and_does_not_block_redial(setup_call, monkeypat
     monkeypatch.setattr(call3.subprocess, 'Popen', start)
     monkeypatch.setattr(call3, 'originate', originate)
     assert call3.main() == 0
-    assert capsys.readouterr().out == 'Собеседник попросил больше не звонить\n'
+    assert capsys.readouterr().out == (
+        'Собеседник попросил больше не звонить\nДиалог (автоматическое распознавание):\n'
+        'Собеседник (распознавание): пятница\nБот: В пятницу, верно?\n')
     result = processes[0].directory / 'session/interview_result.json'
     assert json.loads(result.read_text())['outcome'] == 'do_not_call'
 
@@ -261,7 +286,43 @@ def test_do_not_call_is_a_result_and_does_not_block_redial(setup_call, monkeypat
     (legacy_directory / '712345').touch()
     assert call3.main() == 0
     assert calls == ['+712345', '+712345']
-    assert capsys.readouterr().out == 'Согласовали время: В пятницу\n'
+    assert capsys.readouterr().out == (
+        'Согласовали время: В пятницу\nДиалог (автоматическое распознавание):\n'
+        'Собеседник (распознавание): пятница\nБот: В пятницу, верно?\n')
+
+
+def test_dialogue_displays_partial_turns_and_skips_protected_events(tmp_path):
+    trace = {'turns': [
+        {'recognized_text': 'Алло.\x1b[31m', 'reply_text': 'Здравствуйте!',
+         'reply_drained': True},
+        {'event': 'speech_ignored_during_response', 'data': {'text': 'не обработано'}},
+        {'recognized_text': '', 'reply_text': None, 'listen_finished': True,
+         'wait_announced': True},
+        {'recognized_text': 'Да.', 'reply_text': 'До свидания.',
+         'reply_drained': False},
+        {'recognized_text': None, 'listen_finished': False},
+    ]}
+    (tmp_path / 'dialog_trace.json').write_text(json.dumps(trace), encoding='utf-8')
+    assert call3._dialogue(tmp_path) == (
+        'Диалог (автоматическое распознавание):\n'
+        'Собеседник (распознавание): Алло. [31m\nБот: Здравствуйте!\n'
+        'Собеседник (распознавание): [пусто]\n'
+        'Бот (попытка вывода): Одну минуту, пожалуйста.\n'
+        'Собеседник (распознавание): Да.\nБот (вывод не завершён): До свидания.\n'
+        'Собеседник: [реплика не распознана до завершения звонка]'
+    )
+
+
+@pytest.mark.parametrize('contents', ['{', '[]', '{"turns":{}}', '{"turns":[42]}'])
+def test_dialogue_rejects_corrupt_trace(tmp_path, contents):
+    (tmp_path / 'dialog_trace.json').write_text(contents, encoding='utf-8')
+    with pytest.raises(ValueError, match='диагностическ'):
+        call3._dialogue(tmp_path)
+
+
+def test_dialogue_without_turns(tmp_path):
+    (tmp_path / 'dialog_trace.json').write_text('{"turns":[]}', encoding='utf-8')
+    assert call3._dialogue(tmp_path).endswith('[нет записанных реплик]')
 
 
 @pytest.mark.parametrize(('outcome', 'status', 'reason', 'message', 'error'), [

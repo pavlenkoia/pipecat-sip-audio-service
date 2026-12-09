@@ -344,7 +344,8 @@ class RecordEcho:
         assert self.gigaam_url is not None and self.silero_prompt is not None
         silero_url, greeting = self.silero_prompt
         if self.dialog_llm.interview is not None:
-            recognition = GigaAMStream(self.gigaam_url, None, continuous=True, stop_seconds=0.85)
+            recognition = GigaAMStream(self.gigaam_url, None, continuous=True,
+                                       stop_seconds=0.85, preroll_seconds=0.96)
         else:
             recognition = GigaAMStream(self.gigaam_url, None, continuous=True)
         event = asyncio.create_task(recognition.next_event())
@@ -376,15 +377,17 @@ class RecordEcho:
 
         async with ClientSession(timeout=ClientTimeout(total=20)) as http:
 
-            async def say(text: str) -> None:
-                spoken_text = for_speech(text) if self.dialog_llm.interview is not None else text
-                pcm = await _fetch_silero_prompt(silero_url, spoken_text)
+            async def play(pcm: bytes) -> None:
                 if await _queue_pcm(self.worker, self.worker_task, pcm):
                     await _flush_output(self.worker, self.worker_task)
                 await drain_output()
                 if reminder is not None:
                     # Let the telephone echo tail pass before accepting a new onset.
                     await asyncio.sleep(_REMINDER_ECHO_TAIL_SECONDS)
+
+            async def say(text: str) -> None:
+                spoken_text = for_speech(text) if self.dialog_llm.interview is not None else text
+                await play(await _fetch_silero_prompt(silero_url, spoken_text))
 
             async def announce_wait(phrase: str = 'Одну минуту.') -> None:
                 nonlocal wait_announced
@@ -400,7 +403,7 @@ class RecordEcho:
             interview_settings = self.dialog_llm.interview
             conversation = Conversation(
                 self.dialog_llm, http,
-                before_request=announce_wait if opening else None,
+                before_request=announce_wait if reminder_settings is not None else None,
             )
             if reminder_settings is not None:
                 reminder = Reminder(reminder_settings, conversation, Jev(http, reminder_settings.jev_api_key, REMINDER_CHOICE))
@@ -432,27 +435,35 @@ class RecordEcho:
                     notice_task = asyncio.create_task(announce_if_slow())
                 try:
                     decision = await reminder.reply(text) if reminder is not None else None
+                    reply = decision.text if decision is not None else (
+                        greeting if text is None else (
+                            await conversation.reply(text) if text else
+                            "Не удалось разобрать. Пожалуйста, повторите."
+                        )
+                    )
+                    if turn is not None:
+                        turn['reply_text'] = reply
+                    if interview_settings is not None:
+                        pcm = await _fetch_silero_prompt(silero_url, for_speech(reply))
+                        if notice_task is not None:
+                            if notice_started:
+                                await notice_task
+                            else:
+                                notice_task.cancel()
+                                await asyncio.gather(notice_task, return_exceptions=True)
+                            notice_task = None
+                        await play(pcm)
+                    else:
+                        await say(reply)
+                    if turn is not None:
+                        turn['reply_drained'] = True
+                    return text, reply, decision
                 finally:
                     if notice_task is not None:
-                        if not notice_started or asyncio.current_task().cancelling():
-                            notice_task.cancel()
-                            await asyncio.gather(notice_task, return_exceptions=True)
-                        else:
-                            await notice_task
+                        notice_task.cancel()
+                        await asyncio.gather(notice_task, return_exceptions=True)
                     if turn is not None and interview_settings is not None:
                         turn['interview'] = reminder.diagnostic
-                reply = decision.text if decision is not None else (
-                    greeting if text is None else (
-                        await conversation.reply(text) if text else
-                        "Не удалось разобрать. Пожалуйста, повторите."
-                    )
-                )
-                if turn is not None:
-                    turn['reply_text'] = reply
-                await say(reply)
-                if turn is not None:
-                    turn['reply_drained'] = True
-                return text, reply, decision
 
             with recording:
                 self.processor.recording = recording
@@ -478,7 +489,8 @@ class RecordEcho:
                             if interview_settings is not None and reminder.state == 'settled':
                                 return
                             if reminder is not None:
-                                response = asyncio.create_task(answer(None if opening else ''))
+                                response = asyncio.create_task(answer(
+                                    None if opening or interview_settings is not None else ''))
                                 opening = False
                                 deadline = None
                                 continue

@@ -114,3 +114,104 @@ def test_low_level_input_cannot_interrupt_even_with_high_voice_confidence(tmp_pa
                 await client.close()
 
     asyncio.run(run())
+
+
+def test_preroll_retains_only_audio_before_current_utterance(monkeypatch):
+    class VAD:
+        def __init__(self, **kwargs): pass
+        def set_sample_rate(self, rate): pass
+        async def analyze_audio(self, pcm):
+            return VADState.SPEAKING if pcm == b'\1\0' * 160 else VADState.QUIET
+        async def cleanup(self): pass
+
+    monkeypatch.setattr(gigaam, 'SileroVADAnalyzer', VAD)
+
+    async def run(preroll_seconds):
+        received = asyncio.Queue()
+
+        async def endpoint(request):
+            ws = web.WebSocketResponse()
+            await ws.prepare(request)
+            async for message in ws:
+                if message.type == web.WSMsgType.BINARY:
+                    received.put_nowait(message.data)
+                elif message.data == 'flush':
+                    await ws.send_json({'text': 'да', 'is_final': True})
+            return ws
+
+        app = web.Application()
+        app.router.add_get('/stream', endpoint)
+        async with TestServer(app) as server:
+            client = gigaam.GigaAMStream(
+                str(server.make_url('/stream')).replace('http:', 'ws:'), None,
+                continuous=True, preroll_seconds=preroll_seconds)
+            try:
+                quiet, speech = b'\0\0' * 160, b'\1\0' * 160
+                for _ in range(50):
+                    client.send(quiet)
+                client.send(speech)
+                kind, event = await asyncio.wait_for(client.next_event(), 2)
+                assert kind == 'speech'
+                audio = await asyncio.wait_for(received.get(), 2)
+                assert audio == quiet * int(preroll_seconds / 0.02) + speech
+                assert event['start_sample'] == 8000 - int(preroll_seconds * 8000)
+                client.send(quiet)
+                kind, _ = await asyncio.wait_for(client.next_event(), 2)
+                assert kind == 'final'
+                assert await asyncio.wait_for(received.get(), 2) == quiet
+                for _ in range(50):
+                    client.send(quiet)
+                client.send(speech)
+                kind, _ = await asyncio.wait_for(client.next_event(), 2)
+                assert kind == 'speech'
+                assert await asyncio.wait_for(received.get(), 2) == (
+                    quiet * int(preroll_seconds / 0.02) + speech)
+            finally:
+                await client.close()
+
+    asyncio.run(run(0.32))
+    asyncio.run(run(0.64))
+    asyncio.run(run(0.96))
+
+
+def test_preroll_preserves_exact_tail_for_irregular_input_frames(monkeypatch):
+    class VAD:
+        def __init__(self, **kwargs): pass
+        def set_sample_rate(self, rate): pass
+        async def analyze_audio(self, pcm):
+            return VADState.SPEAKING if pcm == b'\1\0' * 160 else VADState.QUIET
+        async def cleanup(self): pass
+
+    monkeypatch.setattr(gigaam, 'SileroVADAnalyzer', VAD)
+
+    async def run(chunks):
+        received = asyncio.Queue()
+
+        async def endpoint(request):
+            ws = web.WebSocketResponse()
+            await ws.prepare(request)
+            async for message in ws:
+                if message.type == web.WSMsgType.BINARY:
+                    received.put_nowait(message.data)
+            return ws
+
+        app = web.Application()
+        app.router.add_get('/stream', endpoint)
+        async with TestServer(app) as server:
+            client = gigaam.GigaAMStream(
+                str(server.make_url('/stream')).replace('http:', 'ws:'), None,
+                continuous=True, preroll_seconds=0.32)
+            try:
+                for chunk in chunks:
+                    client.send(chunk)
+                speech = b'\1\0' * 160
+                client.send(speech)
+                kind, event = await asyncio.wait_for(client.next_event(), 2)
+                assert kind == 'speech'
+                assert await asyncio.wait_for(received.get(), 2) == b''.join(chunks)[-5120:] + speech
+                assert event['start_sample'] == sum(len(chunk) for chunk in chunks) // 2 - 2560
+            finally:
+                await client.close()
+
+    asyncio.run(run([bytes([n, 0]) * 800 for n in range(2, 7)]))
+    asyncio.run(run([b'\2\0' * 4000]))

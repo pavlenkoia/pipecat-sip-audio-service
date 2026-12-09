@@ -1,5 +1,35 @@
 # Log
 
+- 2026-12-09T07:52:15Z — update: notes/interview-invitation.md
+
+- 2026-12-09T07:50:15Z — update: notes/interview-invitation.md
+
+- 2026-12-09T07:41:42Z — update: notes/interview-invitation.md
+
+- 2026-12-09T07:33:31Z — update: notes/interview-invitation.md
+
+- 2026-12-09T07:28:25Z — update: notes/interview-invitation.md
+
+- 2026-12-09T07:19:26Z — update: notes/interview-invitation.md
+
+- 2026-12-09T07:12:08Z — update: notes/interview-invitation.md
+
+- 2026-12-09T07:02:08Z — update: notes/interview-invitation.md
+
+- 2026-12-09T07:00:42Z — update: notes/interview-invitation.md
+
+- 2026-12-09T06:56:57Z — update: notes/interview-invitation.md
+
+- 2026-12-09T06:52:12Z — update: notes/interview-invitation.md
+
+- 2026-12-09T06:48:56Z — update: notes/interview-invitation.md
+
+- 2026-12-09T06:45:01Z — update: notes/interview-invitation.md
+
+- 2026-12-09T06:40:37Z — update: notes/interview-invitation.md
+
+- 2026-12-09T06:37:09Z — update: notes/interview-invitation.md
+
 - 2026-12-09T06:30:12Z — для [call3](/notes/interview-invitation.md) пауза определения конца реплики увеличена до 850 мс.
 
 - 2026-12-09T06:25:10Z — локальный Whisper на записи [call3](/notes/interview-invitation.md) обнаружил признаки раннего отрицания в речи, которую GigaAM разделил на два хода.

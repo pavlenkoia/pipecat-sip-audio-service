@@ -307,3 +307,39 @@ scenario:
 """, encoding="utf-8")
     with pytest.raises(ValueError, match="DIALOG_LLM_API_KEY"):
         load_settings(yaml)
+
+
+@pytest.mark.parametrize(('response', 'expected'), [
+    ('{"period":" на следующей неделе ","day":null,"time":null}',
+     {'period': 'на следующей неделе', 'day': None, 'time': None}),
+    ('{"period":null,"day":false,"time":"после трёх"}',
+     {'period': None, 'day': False, 'time': 'после трёх'}),
+])
+def test_interview_time_extraction_preserves_period_and_ambiguity(monkeypatch, response, expected):
+    from sip_audio_service.dialog import Conversation
+
+    async def reply(self, text):
+        assert json.loads(text) == {'question': 'А во сколько?', 'utterance': 'реплика'}
+        assert '"period"' in self._messages[0]['content']
+        return response
+
+    monkeypatch.setattr(Conversation, 'reply', reply)
+    conversation = Conversation(None, None)
+    assert asyncio.run(conversation.interview_time('реплика', question='А во сколько?')) == expected
+
+
+@pytest.mark.parametrize('response', [
+    '{"period":null,"day":true,"time":null}',
+    '{"period":null,"day":"","time":null}',
+    '{"day":null,"time":null}',
+    'not json',
+])
+def test_interview_time_rejects_invalid_extraction(monkeypatch, response):
+    from sip_audio_service.dialog import Conversation
+
+    async def reply(self, text):
+        return response
+
+    monkeypatch.setattr(Conversation, 'reply', reply)
+    with pytest.raises(RuntimeError, match='invalid interview time'):
+        asyncio.run(Conversation(None, None).interview_time('реплика', question='А во сколько?'))

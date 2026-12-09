@@ -103,6 +103,70 @@ def test_interview_waits_for_an_answer_before_greeting(tmp_path, monkeypatch, mo
     asyncio.run(exercise())
 
 
+@pytest.mark.parametrize('mode', ['empty_stt', 'silence'])
+def test_interview_distinguishes_empty_recognition_from_silence(tmp_path, monkeypatch, mode):
+    async def exercise():
+        loop = asyncio.get_running_loop()
+        events, spoken, feeds = asyncio.Queue(), [], []
+        trace = []
+
+        class Recognition:
+            def __init__(self, *args, **kwargs): pass
+            async def next_event(self): return await events.get()
+            async def close(self): pass
+
+        class Classifier:
+            def __init__(self, *args): pass
+            async def classify(self, text, **context):
+                return 'busy' if text == 'сейчас неудобно' else 'unknown'
+
+        class Worker:
+            async def queue_frame(self, frame): pass
+            async def flush_pipeline(self, **kwargs): return True
+
+        async def speech(text):
+            await asyncio.sleep(0.02)
+            await events.put(('speech', {'start_sample': 0}))
+            await events.put(('final', {'end_sample': 160, 'text': text}))
+
+        async def synthesize(url, text):
+            spoken.append(text)
+            return b'\1\0' * 160
+
+        settings = InterviewSettings('Компания', 'инженера', InterviewSlot('в четверг', 'В четверг'), 'key')
+        dialog = DialogLLMSettings('http://unused', 'model', 'key', interview=settings)
+        echo = record_echo.RecordEcho(SimpleNamespace(input=FrameProcessor, output=FrameProcessor),
+                                      'ws://unused', ('http://unused', settings.greeting), dialog)
+        echo.worker = Worker()
+        echo.worker_task = loop.create_future()
+        monkeypatch.setattr(record_echo, 'GigaAMStream', Recognition)
+        monkeypatch.setattr(record_echo, 'Jev', Classifier)
+        monkeypatch.setattr(record_echo, '_fetch_silero_prompt', synthesize)
+        monkeypatch.setattr(record_echo, '_REMINDER_ECHO_TAIL_SECONDS', 0.005)
+        expected = ('Извините, не расслышала. Повторите, пожалуйста.' if mode == 'empty_stt'
+                    else settings.offer_question)
+
+        async def drain():
+            if spoken[-1] == settings.greeting and mode == 'empty_stt':
+                feeds.append(asyncio.create_task(speech('')))
+            elif spoken[-1] == expected:
+                feeds.append(asyncio.create_task(speech('сейчас неудобно')))
+
+        feeds.append(asyncio.create_task(speech('алло')))
+        try:
+            await asyncio.wait_for(echo._run_dialog(
+                record_echo._WavRecording(tmp_path / 'input.wav', None), 0.08, drain,
+                trace, lambda *args: None), 2)
+            assert spoken == [settings.greeting, expected, 'Понимаю, не буду отвлекать. Хорошего дня!']
+        finally:
+            for feed in feeds:
+                feed.cancel()
+            await asyncio.gather(*feeds, return_exceptions=True)
+            echo.worker_task.cancel()
+
+    asyncio.run(exercise())
+
+
 def test_hangup_cancels_waiting_jev_and_wait_announcement(tmp_path, monkeypatch):
     async def exercise():
         events = asyncio.Queue()
@@ -210,9 +274,9 @@ def test_slow_jev_and_llm_share_one_wait_notice(tmp_path, monkeypatch):
         class Conversation:
             def __init__(self, settings, http, before_request=None):
                 self.before_request = before_request
-            async def proposed_time(self, text):
-                await self.before_request()
-                return 'в понедельник', 'в шесть'
+            async def interview_time(self, text, *, question):
+                assert self.before_request is None
+                return {'period': None, 'day': 'в понедельник', 'time': 'в шесть'}
 
         class Worker:
             async def queue_frame(self, frame): pass
@@ -261,6 +325,106 @@ def test_slow_jev_and_llm_share_one_wait_notice(tmp_path, monkeypatch):
             for feed in feeds:
                 feed.cancel()
             await asyncio.gather(*feeds, return_exceptions=True)
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+            echo.worker_task.cancel()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize('slow_stage', ['none', 'llm', 'tts'])
+def test_interview_notice_waits_for_processing_and_serializes_playback(tmp_path, monkeypatch, slow_stage):
+    async def exercise():
+        events = asyncio.Queue()
+        timer_started = asyncio.Event()
+        timer_expired = asyncio.Event()
+        llm_started = asyncio.Event()
+        llm_release = asyncio.Event()
+        tts_started = asyncio.Event()
+        tts_release = asyncio.Event()
+        notice_playing = asyncio.Event()
+        notice_release = asyncio.Event()
+        played = []
+        original_sleep = asyncio.sleep
+
+        async def sleep(seconds):
+            if seconds == 123:
+                timer_started.set()
+                await timer_expired.wait()
+            else:
+                await original_sleep(seconds)
+
+        class Recognition:
+            def __init__(self, *args, **kwargs): pass
+            async def next_event(self): return await events.get()
+            async def close(self): pass
+
+        class Interview:
+            def __init__(self, *args):
+                self.diagnostic = {}
+                self.result = {}
+            async def reply(self, text):
+                llm_started.set()
+                if slow_stage == 'llm':
+                    await llm_release.wait()
+                return SimpleNamespace(text='Ответ.', terminal=True)
+            def delivered(self, decision): pass
+
+        class Worker:
+            async def queue_frame(self, frame):
+                played.append(frame.audio[:2])
+            async def flush_pipeline(self, **kwargs): return True
+
+        async def synthesize(url, text):
+            if text == 'Одну минуту, пожалуйста.':
+                return b'\1\0'
+            tts_started.set()
+            if slow_stage == 'tts':
+                await tts_release.wait()
+            return b'\2\0'
+
+        async def drain():
+            if played[-1] == b'\1\0':
+                notice_playing.set()
+                await notice_release.wait()
+
+        settings = InterviewSettings('Компания', 'инженера', InterviewSlot('в четверг', 'В четверг'), 'key')
+        dialog = DialogLLMSettings('http://unused', 'model', 'key', interview=settings)
+        echo = record_echo.RecordEcho(SimpleNamespace(input=FrameProcessor, output=FrameProcessor),
+                                      'ws://unused', ('http://unused', settings.greeting), dialog)
+        echo.worker = Worker()
+        echo.worker_task = asyncio.get_running_loop().create_future()
+        monkeypatch.setattr(record_echo, 'GigaAMStream', Recognition)
+        monkeypatch.setattr(record_echo, 'Interview', Interview)
+        monkeypatch.setattr(record_echo, '_fetch_silero_prompt', synthesize)
+        monkeypatch.setattr(record_echo, '_INTERVIEW_WAIT_NOTICE_SECONDS', 123)
+        monkeypatch.setattr(record_echo, '_REMINDER_ECHO_TAIL_SECONDS', 0)
+        monkeypatch.setattr(asyncio, 'sleep', sleep)
+        events.put_nowait(('speech', {'start_sample': 0}))
+        events.put_nowait(('final', {'end_sample': 160, 'text': 'ответ'}))
+        task = asyncio.create_task(echo._run_dialog(
+            record_echo._WavRecording(tmp_path / 'input.wav', None), 1, drain, [], lambda *args: None))
+        try:
+            await asyncio.wait_for(llm_started.wait(), 1)
+            if slow_stage == 'none':
+                await asyncio.wait_for(task, 1)
+                assert played == [b'\2\0']
+                return
+            await asyncio.wait_for(timer_started.wait(), 1)
+            if slow_stage == 'tts':
+                await asyncio.wait_for(tts_started.wait(), 1)
+            assert played == []
+            timer_expired.set()
+            await asyncio.wait_for(notice_playing.wait(), 1)
+            llm_release.set()
+            tts_release.set()
+            await asyncio.wait_for(tts_started.wait(), 1)
+            assert played == [b'\1\0']
+            notice_release.set()
+            await asyncio.wait_for(task, 1)
+            assert played == [b'\1\0', b'\2\0']
+        finally:
             if not task.done():
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)

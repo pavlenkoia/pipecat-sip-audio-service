@@ -95,6 +95,39 @@ def _result(session: Path) -> tuple[str, str | None]:
     return message if error is None or outcome != 'unconfirmed' else '', error
 
 
+def _dialogue(session: Path) -> str:
+    try:
+        with (session / 'dialog_trace.json').open(encoding='utf-8') as stream:
+            trace = json.load(stream)
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError('Не удалось прочитать диагностическую трассу вызова') from exc
+    if not isinstance(trace, dict) or not isinstance(trace.get('turns'), list):
+        raise ValueError('Неверный формат диагностической трассы вызова')
+
+    lines = []
+    for turn in trace['turns']:
+        if not isinstance(turn, dict):
+            raise ValueError('Неверный формат диагностической трассы вызова')
+        if 'event' in turn:
+            continue
+        text = turn.get('recognized_text')
+        if isinstance(text, str):
+            text = ''.join(c if c.isprintable() else ' ' for c in text).strip()
+            lines.append(f'Собеседник (распознавание): {text or "[пусто]"}')
+        elif turn.get('listen_finished') is False:
+            lines.append('Собеседник: [реплика не распознана до завершения звонка]')
+        if turn.get('wait_announced'):
+            lines.append('Бот (попытка вывода): Одну минуту, пожалуйста.')
+        reply = turn.get('reply_text')
+        if isinstance(reply, str) and reply.strip():
+            reply = ''.join(c if c.isprintable() else ' ' for c in reply).strip()
+            label = 'Бот' if turn.get('reply_drained') else 'Бот (вывод не завершён)'
+            lines.append(f'{label}: {reply}')
+    return 'Диалог (автоматическое распознавание):\n' + (
+        '\n'.join(lines) if lines else '[нет записанных реплик]'
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description='Один звонок для согласования собеседования')
     parser.add_argument('number', help='номер: цифры и необязательный ведущий +')
@@ -189,11 +222,12 @@ def main() -> int:
                 print(message)
             if error:
                 print(error, file=sys.stderr)
+            try:
+                print(_dialogue(session))
+            except ValueError as exc:
+                print(str(exc), file=sys.stderr)
                 return 1
-            if not (session / 'dialog_trace.json').is_file():
-                print('Не удалось сохранить диагностическую трассу вызова', file=sys.stderr)
-                return 1
-            return 0
+            return 1 if error else 0
     except OriginateRejected as exc:
         print(f'Вызов не состоялся: {exc}', file=sys.stderr)
     except OriginateUncertain:

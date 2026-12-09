@@ -16,7 +16,7 @@ class GigaAMStream:
     """Bound input buffering; isolate recognition failure from record/echo calls."""
 
     def __init__(self, url: str, path: Path | None, *, continuous: bool = False,
-                 stop_seconds: float = 0.64) -> None:
+                 stop_seconds: float = 0.64, preroll_seconds: float = 0.32) -> None:
         self._path = path
         self._clock = asyncio.get_running_loop().time
         self._started = self._clock()
@@ -28,7 +28,7 @@ class GigaAMStream:
         self._continuous = continuous
         self._events: asyncio.Queue = asyncio.Queue(maxsize=100)
         self._samples = 0
-        self._task = asyncio.create_task(self._run(url, stop_seconds))
+        self._task = asyncio.create_task(self._run(url, stop_seconds, preroll_seconds))
 
     def send(self, pcm: bytes) -> None:
         if self._accepting and not self._task.done():
@@ -75,12 +75,13 @@ class GigaAMStream:
             self._task.cancel()
         await asyncio.gather(self._task, return_exceptions=True)
 
-    async def _run(self, url: str, stop_seconds: float) -> None:
+    async def _run(self, url: str, stop_seconds: float, preroll_seconds: float) -> None:
         vad = SileroVADAnalyzer(sample_rate=8000, params=VADParams(
             confidence=0.5, start_secs=0.096, stop_secs=stop_seconds, min_volume=0.6))
         vad.set_sample_rate(8000)
         preroll = deque()
         size = 0
+        max_preroll_bytes = int(preroll_seconds * 8000) * 2
         active = False
         last_voice = self._started
         try:
@@ -174,8 +175,14 @@ class GigaAMStream:
                             else:
                                 preroll.append(pcm)
                                 size += len(pcm)
-                                while size > 5120 and len(preroll) > 1:
-                                    size -= len(preroll.popleft())
+                                while size > max_preroll_bytes:
+                                    excess = size - max_preroll_bytes
+                                    oldest = preroll[0]
+                                    if len(oldest) <= excess:
+                                        size -= len(preroll.popleft())
+                                    else:
+                                        preroll[0] = oldest[excess:]
+                                        size -= excess
                     finally:
                         reader.cancel()
                         await asyncio.gather(reader, return_exceptions=True)
