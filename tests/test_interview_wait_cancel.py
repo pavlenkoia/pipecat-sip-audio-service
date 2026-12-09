@@ -1,11 +1,106 @@
 import asyncio
+import json
 from types import SimpleNamespace
 
 import pytest
 from pipecat.processors.frame_processor import FrameProcessor
 
 from sip_audio_service import record_echo
+from sip_audio_service.call import run_call
 from sip_audio_service.dialog import DialogLLMSettings, InterviewSettings, InterviewSlot
+
+
+@pytest.mark.parametrize('mode', ['silence', 'empty_stt', 'speech'])
+def test_interview_waits_for_an_answer_before_greeting(tmp_path, monkeypatch, mode):
+    async def exercise():
+        loop = asyncio.get_running_loop()
+        events = asyncio.Queue()
+        classified = []
+        spoken = []
+
+        class Recognition:
+            def __init__(self, *args, **kwargs): pass
+            async def next_event(self): return await events.get()
+            async def close(self): pass
+
+        class Classifier:
+            def __init__(self, *args): pass
+            async def classify(self, text, **context):
+                classified.append(text)
+                return 'busy' if text == 'сейчас неудобно' else 'unknown'
+
+        class Worker:
+            async def queue_frame(self, frame): pass
+            async def flush_pipeline(self, **kwargs): return True
+
+        class Connection:
+            has_active_call = True
+            async def hangup(self):
+                self.has_active_call = False
+
+        def speech(text):
+            events.put_nowait(('speech', {'start_sample': 0}))
+            events.put_nowait(('final', {'end_sample': 160, 'text': text}))
+
+        async def drain():
+            if len(spoken) == 1:
+                loop.call_later(0.02, speech, 'сейчас неудобно')
+
+        async def synthesize(url, text):
+            spoken.append(text)
+            return b'\1\0' * 160
+
+        interview = InterviewSettings('Компания', 'инженера', InterviewSlot('в четверг', 'В четверг'), 'key')
+        dialog = DialogLLMSettings('http://unused', 'model', 'key', interview=interview)
+        transport = SimpleNamespace(input=FrameProcessor, output=FrameProcessor)
+        echo = record_echo.RecordEcho(transport, 'ws://unused', ('http://unused', interview.greeting), dialog)
+        echo.worker = Worker()
+        echo.worker_task = loop.create_future()
+        settings = SimpleNamespace(output_directory=tmp_path, dialog_llm=dialog, prompt_file=None,
+                                   record_seconds=1, call_timeout_seconds=15)
+        (tmp_path / '.trace-next-dialog').touch()
+        monkeypatch.setattr(record_echo, 'GigaAMStream', Recognition)
+        monkeypatch.setattr(record_echo, 'Jev', Classifier)
+        monkeypatch.setattr(record_echo, '_fetch_silero_prompt', synthesize)
+        monkeypatch.setattr(record_echo, '_REMINDER_ECHO_TAIL_SECONDS', 0.005)
+        if mode != 'silence':
+            monkeypatch.setattr(record_echo, '_INTERVIEW_OPENING_WAIT_SECONDS', 0.08)
+
+        async def scenario(transport, prompt, recording, seconds, stages, _):
+            if mode == 'empty_stt':
+                speech('')
+            elif mode == 'speech':
+                events.put_nowait(('speech', {'start_sample': 0}))
+                # The first utterance starts in time but its final text arrives later.
+                loop.call_later(0.12, events.put_nowait, ('final', {'end_sample': 160, 'text': 'слушаю'}))
+            await echo.run(transport, prompt, recording, seconds, stages, drain)
+
+        connection = Connection()
+        started = loop.time()
+        try:
+            await asyncio.wait_for(run_call(connection, transport, {}, settings, loop.create_future(),
+                                            asyncio.Event(), scenario), 13)
+        finally:
+            echo.worker_task.cancel()
+
+        assert not connection.has_active_call
+        result_path, = tmp_path.glob('*/result.json')
+        assert json.loads(result_path.read_text())['status'] == 'completed'
+        result = json.loads(result_path.with_name('interview_result.json').read_text())
+        trace = json.loads(result_path.with_name('dialog_trace.json').read_text())
+        if mode == 'speech':
+            assert classified == ['слушаю', 'сейчас неудобно']
+            assert spoken == [interview.greeting, 'Понимаю, не буду отвлекать. Хорошего дня!']
+            assert result['outcome'] == 'busy'
+        else:
+            if mode == 'silence':
+                assert loop.time() - started >= 10
+            assert not spoken and not classified
+            assert result['outcome'] == 'unconfirmed'
+            assert json.loads(result_path.read_text())['stages'] == {'prompt': 'not_started', 'dialog': 'not_started'}
+            assert trace['turns'][-1] == {'event': 'opening_timeout'}
+
+    asyncio.run(exercise())
 
 
 def test_hangup_cancels_waiting_jev_and_wait_announcement(tmp_path, monkeypatch):

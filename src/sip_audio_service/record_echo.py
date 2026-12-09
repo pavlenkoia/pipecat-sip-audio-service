@@ -42,6 +42,7 @@ _BLOCK_BYTES = _BLOCK_SAMPLES * 2
 _MAX_QUEUED_BLOCKS = 25
 _PIPELINE_FLUSH_TIMEOUT_SECONDS = 5.0
 _MAX_PROMPT_BYTES = _SAMPLE_RATE * 2 * 30
+_INTERVIEW_OPENING_WAIT_SECONDS = 10.0
 _INTERVIEW_WAIT_NOTICE_SECONDS = 2.0
 _REMINDER_ECHO_TAIL_SECONDS = 0.4
 
@@ -352,6 +353,7 @@ class RecordEcho:
         reminder = None
         opening = self.dialog_llm.reminder is not None or self.dialog_llm.interview is not None
         deadline = None
+        interview_opening_deadline = None
         protected_turn = False
         wait_announced = False
         loop = asyncio.get_running_loop()
@@ -402,7 +404,8 @@ class RecordEcho:
                 deadline = loop.time() + reminder_settings.opening_wait_seconds
             elif interview_settings is not None:
                 reminder = Interview(interview_settings, conversation, Jev(http, interview_settings.jev_api_key, INTERVIEW_CHOICE))
-                deadline = loop.time() + 2.5
+                interview_opening_deadline = loop.time() + _INTERVIEW_OPENING_WAIT_SECONDS
+                deadline = interview_opening_deadline
 
             async def say_salutation() -> None:
                 await say('Здравствуйте!')
@@ -464,6 +467,11 @@ class RecordEcho:
                                 recognition.finish_utterance()
                                 deadline = None
                                 continue
+                            if interview_settings is not None and opening:
+                                if trace is not None:
+                                    trace.append({'event': 'opening_timeout'})
+                                stage('prompt', 'not_started')
+                                return
                             if interview_settings is not None and reminder.state == 'settled':
                                 return
                             if reminder is not None:
@@ -510,11 +518,15 @@ class RecordEcho:
                                     trace.append(turn)
                             else:
                                 speaking = False
-                                deadline = None
+                                text = data['text']
                                 turn.update(end_sample=data['end_sample'], listen_finished=True,
-                                            recognized_text=data['text'])
-                                opening = False
-                                response = asyncio.create_task(answer(data['text']))
+                                            recognized_text=text)
+                                if interview_settings is not None and opening and not text.strip():
+                                    deadline = interview_opening_deadline
+                                else:
+                                    opening = False
+                                    deadline = None
+                                    response = asyncio.create_task(answer(text))
                             event = asyncio.create_task(recognition.next_event())
                         if response is not None and response in done:
                             text, reply, decision = await response
@@ -606,7 +618,8 @@ class RecordEcho:
                     stage(name, state)
 
                 await self._run_dialog(recording, record_seconds, drain_output, trace, dialog_stage)
-                stage('dialog', 'completed')
+                if stages['prompt'] == 'completed':
+                    stage('dialog', 'completed')
                 return
             active_stage = "prompt"
             stage(active_stage, "in_progress")
