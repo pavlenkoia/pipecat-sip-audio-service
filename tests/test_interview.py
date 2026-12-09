@@ -198,6 +198,45 @@ def test_only_jev_can_decide_speech_is_unintelligible():
     asyncio.run(exercise())
 
 
+@pytest.mark.parametrize('previous_acceptance,text,intent,probability,answer', [
+    (False, 'Угу.', 'yes', 0.75, 'В четверг, семнадцатого декабря, в два часа дня. Всё верно?'),
+    (False, 'Мне так неудобно.', 'no', 0.78, 'А когда вам было бы удобно?'),
+    (True, 'Нет, неудобно.', 'no', 0.78, 'А когда вам было бы удобно?'),
+    (True, 'Угу.', 'yes', 0.75, 'В четверг, семнадцатого декабря, в два часа дня. Вам подходит?'),
+    (False, 'Сейчас неудобно говорить.', 'busy', 0.78, 'Вам удобно прийти в четверг в два?'),
+])
+def test_jev_accepts_tentative_answers_without_recording_agreement(
+        monkeypatch, previous_acceptance, text, intent, probability, answer):
+    from aiohttp import ClientSession, web
+    from aiohttp.test_utils import TestServer
+    from sip_audio_service import dialog
+    from sip_audio_service.interview import INTERVIEW_CHOICE
+
+    async def exercise():
+        async def classify(request):
+            payload = await request.json()
+            assert payload['state']['utterance'] == text
+            return web.json_response({'answers': {'intent': {
+                'type': 'choice', 'choice': intent, 'probabilities': {intent: probability},
+            }}})
+
+        controller, model = make_interview()
+        await invited(controller)
+        if previous_acceptance:
+            await deliver(controller, 'да')
+        app = web.Application()
+        app.router.add_post('/systemone', classify)
+        async with TestServer(app) as server, ClientSession() as http:
+            monkeypatch.setattr(dialog, '_JEV_ENDPOINT', str(server.make_url('/systemone')))
+            controller.jev = dialog.Jev(http, 'key', INTERVIEW_CHOICE)
+            reply = await deliver(controller, text)
+        assert reply.text == answer and not reply.terminal
+        assert controller.result['outcome'] == 'unconfirmed'
+        assert not model.extractions
+
+    asyncio.run(exercise())
+
+
 
 
 def test_jev_http_error_guides_without_claiming_speech_was_unheard(monkeypatch):
