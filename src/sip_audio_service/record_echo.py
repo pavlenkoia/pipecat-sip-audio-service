@@ -343,7 +343,10 @@ class RecordEcho:
         assert self.worker_task is not None and self.dialog_llm is not None
         assert self.gigaam_url is not None and self.silero_prompt is not None
         silero_url, greeting = self.silero_prompt
-        recognition = GigaAMStream(self.gigaam_url, None, continuous=True)
+        if self.dialog_llm.interview is not None:
+            recognition = GigaAMStream(self.gigaam_url, None, continuous=True, stop_seconds=0.85)
+        else:
+            recognition = GigaAMStream(self.gigaam_url, None, continuous=True)
         event = asyncio.create_task(recognition.next_event())
         response = None
         salutation = None

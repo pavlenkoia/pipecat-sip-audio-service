@@ -3,8 +3,8 @@ type: Note
 title: Согласование времени собеседования
 description: Управляемый звонок с одним предложенным сроком и сбором встречного предложения без бронирования.
 tags: [dialog, interview, outbound]
-sources: [raw/call3-interview-plan-2026-12-08.md, raw/call3-automatic-service-2026-12-08.md, raw/call3-repeat-feedback-2026-12-08.md, raw/recruiter-tts-cache-proposal-2026-12-08.md, raw/call3-ekaterina-voice-2026-12-08.md, raw/call3-ekaterina-rejected-2026-12-08.md, raw/call3-spoken-numbers-2026-12-08.md, raw/call3-choice-feedback-2026-12-08.md, raw/call3-jev-diagnostics-correction-2026-12-08.md, raw/call3-jev-choice-check-2026-12-08.md, raw/call3-natural-closing-2026-12-08.md, raw/call3-time-question-trace-2026-12-08.md, raw/call3-conversation-guidance-2026-12-08.md, raw/call3-time-question-jev-check-2026-12-08.md, raw/call3-availability-timeout-2026-12-08.md, raw/call3-jev-latency-retries-study-2026-12-08.md, raw/call3-jev-retry-decision-2026-12-08.md, raw/call3-dialogue-v6-2026-12-09.md, raw/call3-opt-out-result-2026-12-09.md, raw/call3-other-day-trace-2026-12-09.md, raw/call3-single-offer-decision-2026-12-09.md, raw/call3-jev-offer-threshold-2026-12-09.md, raw/call3-opening-and-early-turn-trace-2026-12-09.md, raw/call3-wait-for-first-speech-2026-12-09.md, raw/call3-whisper-crosscheck-2026-12-09.md]
-timestamp: 2026-12-09T06:25:10Z
+sources: [raw/call3-interview-plan-2026-12-08.md, raw/call3-automatic-service-2026-12-08.md, raw/call3-repeat-feedback-2026-12-08.md, raw/recruiter-tts-cache-proposal-2026-12-08.md, raw/call3-ekaterina-voice-2026-12-08.md, raw/call3-ekaterina-rejected-2026-12-08.md, raw/call3-spoken-numbers-2026-12-08.md, raw/call3-choice-feedback-2026-12-08.md, raw/call3-jev-diagnostics-correction-2026-12-08.md, raw/call3-jev-choice-check-2026-12-08.md, raw/call3-natural-closing-2026-12-08.md, raw/call3-time-question-trace-2026-12-08.md, raw/call3-conversation-guidance-2026-12-08.md, raw/call3-time-question-jev-check-2026-12-08.md, raw/call3-availability-timeout-2026-12-08.md, raw/call3-jev-latency-retries-study-2026-12-08.md, raw/call3-jev-retry-decision-2026-12-08.md, raw/call3-dialogue-v6-2026-12-09.md, raw/call3-opt-out-result-2026-12-09.md, raw/call3-other-day-trace-2026-12-09.md, raw/call3-single-offer-decision-2026-12-09.md, raw/call3-jev-offer-threshold-2026-12-09.md, raw/call3-opening-and-early-turn-trace-2026-12-09.md, raw/call3-wait-for-first-speech-2026-12-09.md, raw/call3-whisper-crosscheck-2026-12-09.md, raw/call3-vad-stop-pause-2026-12-09.md]
+timestamp: 2026-12-09T06:30:12Z
 ---
 
 # Согласование времени собеседования
@@ -52,6 +52,8 @@ timestamp: 2026-12-09T06:25:10Z
 [Сверка того же WAV локальным Whisper](/raw/call3-whisper-crosscheck-2026-12-09.md) указывает на отрицание около 14–16 с: несколько совмещённых фрагментов Whisper распознал с «нет», однако точные слова меняются с границами. GigaAM разбил речь на два отрезка, и второй не попал в Jev. Маркер отбрасывания не различает подготовку ответа и уже слышимый TTS, поэтому не доказывает проблему именно в защитных 400 мс после вывода.
 
 По [решению пользователя](/raw/call3-wait-for-first-speech-2026-12-09.md) `call3` больше не начинает приглашение по таймеру тишины. Если за 10 с не началась первая принятая реплика, бот завершает вызов молча с `unconfirmed`; пустое распознавание не запускает приветствие и не сбрасывает начальный таймер. Настройки VAD, защитный хвост и сценарий напоминания не менялись.
+
+По [указанию пользователя](/raw/call3-vad-stop-pause-2026-12-09.md) для `call3` увеличена пауза конца речи Silero VAD с 640 до 850 мс, чтобы позже делить речь на отдельные реплики. Защитный хвост, контекст GigaAM и другие режимы не менялись; эффект на живом звонке не установлен.
 
 ## Возможность: качественный TTS с кешем
 
@@ -187,3 +189,8 @@ timestamp: 2026-12-09T06:25:10Z
   kind: evidence
   summary: Локальный Whisper на совмещённом WAV указывает на раннее отрицание; точные слова и момент относительно слышимого TTS не установлены.
   source: raw/call3-whisper-crosscheck-2026-12-09.md
+
+- time: 2026-12-09T06:30:12Z
+  kind: decision
+  summary: Для Call3 увеличена только пауза определения конца речи, до 850 мс.
+  source: raw/call3-vad-stop-pause-2026-12-09.md

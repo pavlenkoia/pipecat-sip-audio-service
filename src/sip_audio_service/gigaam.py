@@ -15,7 +15,8 @@ from pipecat.audio.vad.vad_analyzer import VADParams, VADState
 class GigaAMStream:
     """Bound input buffering; isolate recognition failure from record/echo calls."""
 
-    def __init__(self, url: str, path: Path | None, *, continuous: bool = False) -> None:
+    def __init__(self, url: str, path: Path | None, *, continuous: bool = False,
+                 stop_seconds: float = 0.64) -> None:
         self._path = path
         self._clock = asyncio.get_running_loop().time
         self._started = self._clock()
@@ -27,7 +28,7 @@ class GigaAMStream:
         self._continuous = continuous
         self._events: asyncio.Queue = asyncio.Queue(maxsize=100)
         self._samples = 0
-        self._task = asyncio.create_task(self._run(url))
+        self._task = asyncio.create_task(self._run(url, stop_seconds))
 
     def send(self, pcm: bytes) -> None:
         if self._accepting and not self._task.done():
@@ -74,9 +75,9 @@ class GigaAMStream:
             self._task.cancel()
         await asyncio.gather(self._task, return_exceptions=True)
 
-    async def _run(self, url: str) -> None:
+    async def _run(self, url: str, stop_seconds: float) -> None:
         vad = SileroVADAnalyzer(sample_rate=8000, params=VADParams(
-            confidence=0.5, start_secs=0.096, stop_secs=0.64, min_volume=0.6))
+            confidence=0.5, start_secs=0.096, stop_secs=stop_seconds, min_volume=0.6))
         vad.set_sample_rate(8000)
         preroll = deque()
         size = 0
