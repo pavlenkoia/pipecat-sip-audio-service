@@ -689,7 +689,7 @@ def test_audio_discards_speech_started_during_confirmation(tmp_path, monkeypatch
 
         async def synthesize(url, text):
             nonlocal notice_at
-            if text == 'Одну минуту, пожалуйста.':
+            if text == 'Одну минуту.':
                 notice_at = asyncio.get_running_loop().time()
             spoken.append(text)
             return b'\1\0' * 160
@@ -755,8 +755,7 @@ def test_audio_discards_speech_started_during_confirmation(tmp_path, monkeypatch
         assert selection['interview']['phase'] == 'offer'
         assert selection['interview']['intent'] == 'yes'
         assert 'в пятницу в 3' in selection['interview']['last_question']
-        assert 'Одну минуту.' not in spoken
-        assert spoken.count('Одну минуту, пожалуйста.') == (1 if slow else 0)
+        assert spoken.count('Одну минуту.') == (1 if slow else 0)
         assert selection.get('wait_announced', False) is slow
         if slow:
             assert notice_at - classification_started >= 1.9

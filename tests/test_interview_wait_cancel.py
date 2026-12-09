@@ -221,7 +221,7 @@ def test_hangup_cancels_waiting_jev_and_wait_announcement(tmp_path, monkeypatch)
         async def drain():
             if spoken[-1] == settings.greeting:
                 feeds.append(asyncio.create_task(speech('да')))
-            elif spoken[-1] == 'Одну минуту, пожалуйста.':
+            elif spoken[-1] == 'Одну минуту.':
                 notice_started.set()
                 try:
                     await asyncio.Future()
@@ -317,8 +317,7 @@ def test_slow_jev_and_llm_share_one_wait_notice(tmp_path, monkeypatch):
         feeds.append(asyncio.create_task(speech('алло')))
         try:
             await asyncio.wait_for(task, 2)
-            assert spoken.count('Одну минуту, пожалуйста.') == 1
-            assert 'Одну минуту.' not in spoken
+            assert spoken.count('Одну минуту.') == 1
             assert ('Хорошо, согласуем это время с руководителем и перезвоним вам. Спасибо, хорошего дня!'
                     in spoken)
         finally:
@@ -377,7 +376,7 @@ def test_interview_notice_waits_for_processing_and_serializes_playback(tmp_path,
             async def flush_pipeline(self, **kwargs): return True
 
         async def synthesize(url, text):
-            if text == 'Одну минуту, пожалуйста.':
+            if text == 'Одну минуту.':
                 return b'\1\0'
             tts_started.set()
             if slow_stage == 'tts':

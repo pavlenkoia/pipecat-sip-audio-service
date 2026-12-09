@@ -431,7 +431,7 @@ class RecordEcho:
                         nonlocal notice_started
                         await asyncio.sleep(_INTERVIEW_WAIT_NOTICE_SECONDS)
                         notice_started = True
-                        await announce_wait('Одну минуту, пожалуйста.')
+                        await announce_wait('Одну минуту.')
                     notice_task = asyncio.create_task(announce_if_slow())
                 try:
                     decision = await reminder.reply(text) if reminder is not None else None

@@ -117,7 +117,7 @@ def _dialogue(session: Path) -> str:
         elif turn.get('listen_finished') is False:
             lines.append('Собеседник: [реплика не распознана до завершения звонка]')
         if turn.get('wait_announced'):
-            lines.append('Бот (попытка вывода): Одну минуту, пожалуйста.')
+            lines.append('Бот (попытка вывода): Одну минуту.')
         reply = turn.get('reply_text')
         if isinstance(reply, str) and reply.strip():
             reply = ''.join(c if c.isprintable() else ' ' for c in reply).strip()

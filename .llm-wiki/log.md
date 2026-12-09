@@ -1,5 +1,7 @@
 # Log
 
+- 2026-12-09T07:59:00Z — изменена фраза ожидания call3 по просьбе пользователя (`raw/call3-wait-phrase-2026-12-09.md`).
+
 - 2026-12-09T07:52:15Z — update: notes/interview-invitation.md
 
 - 2026-12-09T07:50:15Z — update: notes/interview-invitation.md
