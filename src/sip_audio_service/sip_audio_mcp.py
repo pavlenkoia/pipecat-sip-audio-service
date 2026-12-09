@@ -12,6 +12,8 @@ import json
 import os
 from pathlib import Path
 import time
+import re
+import unicodedata
 import uuid
 
 from aiohttp import ClientSession, ClientTimeout
@@ -20,6 +22,7 @@ from mcp.server import Server
 from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool
 import uvicorn
 
+from . import gsm_sms
 from .call3 import _dialogue_events
 from .call_lock import call_lock
 from .config import _bearer_key, load_settings
@@ -28,6 +31,7 @@ from .outbound import OriginateUncertain
 from .recruiter_call import run_call
 from .recruiter_invitation import InvitationError, prepare_invitation
 from .recruiter_queue import Queue, validate_interview_time
+from .sms_store import SmsStore
 
 
 def _schema(properties, required=()):
@@ -36,6 +40,9 @@ def _schema(properties, required=()):
 
 _STRING = {'type': 'string'}
 _TOOLS = [
+    Tool(name='send_sms', description='Отправить SMS; sent означает отправку шлюзом, не доставку.',
+         input_schema=_schema({key: _STRING for key in ('phone', 'text', 'idempotency_key')},
+                              ('phone', 'text', 'idempotency_key'))),
     Tool(name='create_interview_call', description='Поставить в очередь звонок с приглашением на собеседование.', input_schema=_schema(
         {**{key: _STRING for key in ('idempotency_key', 'phone', 'organization', 'vacancy')},
          'interview_time': {'type': 'string',
@@ -49,6 +56,30 @@ _TOOLS = [
         {'cursor': {'type': 'integer', 'minimum': 0}, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 100}})),
 ]
 _TOOL_MAP = {tool.name: tool for tool in _TOOLS}
+
+
+def _send_sms(store, phone, text, idempotency_key):
+    if not re.fullmatch(r'\+?[0-9]{1,15}', phone, flags=re.ASCII):
+        raise ValueError('invalid phone')
+    for value, name, limit in ((text, 'text', 1024), (idempotency_key, 'idempotency_key', 256)):
+        try:
+            valid = (bool(value) and len(value.encode('utf-8')) <= limit
+                     and not any(unicodedata.category(char).startswith('C') for char in value))
+        except UnicodeEncodeError:
+            valid = False
+        if not valid:
+            raise ValueError(f'invalid {name}')
+    reserved, status = store.reserve(idempotency_key, phone, text)
+    if not reserved:
+        return {'status': status}
+    try:
+        status = gsm_sms.send_sms(phone, text)
+    except Exception:
+        status = 'unknown'
+    if status not in ('sent', 'failed', 'unknown'):
+        status = 'unknown'
+    store.finish(idempotency_key, status)
+    return {'status': status}
 
 
 def _partial(artifact):
@@ -75,6 +106,7 @@ def _partial(artifact):
 class Worker:
     def __init__(self, queue, config, credentials, sip_port, artifacts, lock_path, retention_days):
         self.queue = queue
+        self.sms_store = SmsStore(queue)
         self.config = config
         self.credentials = credentials
         self.sip_port = sip_port
@@ -168,6 +200,7 @@ class Worker:
         while not self.stopping:
             if time.monotonic() >= next_cleanup:
                 await asyncio.to_thread(self.queue.cleanup, self.retention_days)
+                await asyncio.to_thread(self.sms_store.cleanup, self.retention_days)
                 next_cleanup = time.monotonic() + 3600
             job = self.queue.claim()
             if job is not None:
@@ -205,6 +238,10 @@ def create_app(queue, worker, token, singleton):
         try:
             tool = _TOOL_MAP[params.name]
             validate(args, tool.input_schema)
+            if params.name == 'send_sms':
+                result = await asyncio.to_thread(_send_sms, worker.sms_store, **args)
+                return CallToolResult(content=[TextContent(type='text', text=json.dumps(result))],
+                                      structured_content=result)
             if params.name == 'create_interview_call':
                 result = queue.create(scenario='interview', **args)
                 worker.wake.set()
@@ -233,6 +270,7 @@ def create_app(queue, worker, token, singleton):
             def recover_locked():
                 with call_lock(worker.lock_path, wait=True):
                     worker.recover()
+                    worker.sms_store.recover()
             await asyncio.to_thread(recover_locked)
             async with original_lifespan(application):
                 task = asyncio.create_task(worker.run())
