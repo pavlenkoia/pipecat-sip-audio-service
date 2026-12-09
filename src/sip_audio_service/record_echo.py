@@ -377,6 +377,8 @@ class RecordEcho:
         interview_opening_deadline = None
         protected_turn = False
         wait_announced = False
+        prepared_greeting_path = os.environ.get('SIP_PREPARED_GREETING_PCM')
+        prepared_greeting = Path(prepared_greeting_path).read_bytes() if prepared_greeting_path else None
         loop = asyncio.get_running_loop()
 
         def save_trace() -> None:
@@ -462,6 +464,7 @@ class RecordEcho:
                         await announce_wait('Одну минуту.')
                     notice_task = asyncio.create_task(announce_if_slow())
                 try:
+                    was_opening = interview_settings is not None and reminder.state == 'opening'
                     decision = await reminder.reply(text) if reminder is not None else None
                     save_result()
                     reply = decision.text if decision is not None else (
@@ -474,7 +477,10 @@ class RecordEcho:
                         turn['reply_text'] = reply
                         save_trace()
                     if interview_settings is not None:
-                        pcm = await _fetch_silero_prompt(silero_url, for_speech(reply))
+                        if was_opening and reply == interview_settings.greeting and prepared_greeting is not None:
+                            pcm = prepared_greeting
+                        else:
+                            pcm = await _fetch_silero_prompt(silero_url, for_speech(reply))
                         if notice_task is not None:
                             if notice_started:
                                 await notice_task

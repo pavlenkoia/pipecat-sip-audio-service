@@ -4,7 +4,7 @@ title: Согласование времени собеседования
 description: Управляемый звонок с одним предложенным сроком и сбором встречного предложения без бронирования.
 tags: [dialog, interview, outbound]
 sources: [raw/call3-interview-plan-2026-12-08.md, raw/call3-automatic-service-2026-12-08.md, raw/call3-repeat-feedback-2026-12-08.md, raw/recruiter-tts-cache-proposal-2026-12-08.md, raw/call3-ekaterina-voice-2026-12-08.md, raw/call3-ekaterina-rejected-2026-12-08.md, raw/call3-spoken-numbers-2026-12-08.md, raw/call3-choice-feedback-2026-12-08.md, raw/call3-jev-diagnostics-correction-2026-12-08.md, raw/call3-jev-choice-check-2026-12-08.md, raw/call3-natural-closing-2026-12-08.md, raw/call3-time-question-trace-2026-12-08.md, raw/call3-conversation-guidance-2026-12-08.md, raw/call3-time-question-jev-check-2026-12-08.md, raw/call3-availability-timeout-2026-12-08.md, raw/call3-jev-latency-retries-study-2026-12-08.md, raw/call3-jev-retry-decision-2026-12-08.md, raw/call3-dialogue-v6-2026-12-09.md, raw/call3-opt-out-result-2026-12-09.md, raw/call3-other-day-trace-2026-12-09.md, raw/call3-single-offer-decision-2026-12-09.md, raw/call3-jev-offer-threshold-2026-12-09.md, raw/call3-opening-and-early-turn-trace-2026-12-09.md, raw/call3-wait-for-first-speech-2026-12-09.md, raw/call3-whisper-crosscheck-2026-12-09.md, raw/call3-vad-stop-pause-2026-12-09.md, raw/call3-next-week-loop-2026-12-09.md, raw/call3-period-and-wait-fix-2026-12-09.md, raw/call3-stt-loop-2026-12-09.md, raw/call3-repeat-twice-2026-12-09.md, raw/call3-stt-feedback-no-2026-12-09.md, raw/call3-gigaam-context-study-2026-12-09.md, raw/call3-preroll-tuning-2026-12-09.md, raw/call3-preroll-vad-replay-2026-12-09.md, raw/call3-false-goodbye-2026-12-09.md, raw/call3-false-goodbye-pcm-study-2026-12-09.md, raw/call3-empty-stt-repeat-2026-12-09.md, raw/call3-empty-stt-audio-2026-12-09.md, raw/call3-preroll-boundary-fix-2026-12-09.md, raw/call3-six-hours-jev-loop-2026-12-09.md, raw/call3-five-hours-extraction-2026-12-09.md, raw/call3-hours-postfix-check-2026-12-09.md, raw/call3-wait-phrase-2026-12-09.md, raw/recruiter-mcp-decision-2026-12-09.md, raw/recruiter-mcp-deployment-2026-12-09.md, raw/recruiter-mcp-technical-date-2026-12-09.md, raw/recruiter-mcp-local-time-2026-12-09.md, raw/recruiter-mcp-no-local-wording-2026-12-09.md, raw/sip-audio-mcp-contract-2026-12-09.md, raw/sip-audio-mcp-machine-time-2026-12-09.md, raw/call3-direct-offer-consent-2026-12-09.md]
-timestamp: 2026-12-09T11:45:37Z
+timestamp: 2026-12-09T14:14:53Z
 ---
 
 # Согласование времени собеседования
@@ -106,6 +106,8 @@ timestamp: 2026-12-09T11:45:37Z
 По [новому решению пользователя](/raw/sip-audio-mcp-machine-time-2026-12-09.md) новые запросы передают только ISO 8601 с обязательным смещением; время проверяется на будущность при постановке и непосредственно перед набором. Исходное машинное значение и детерминированная речевая фраза сохраняются отдельно. В речи день недели, число, месяц и время соответствуют переданному смещению, без технической даты, названия пояса или слов о местном времени. Машинное время возвращается в результате, встречное предложение остаётся текстом. Поставленные ранее текстовые задания обрабатываются по старым правилам; очередь, идемпотентность и восстановление сохраняются. Это отменяет прежний запрет ISO на входе, но не запрет технических дат в речи.
 
 По [новому решению пользователя](/raw/call3-direct-offer-consent-2026-12-09.md) исходный вопрос об удобстве времени остаётся прежним. Ясное согласие с вероятностью Jev не ниже 0,80 сразу фиксирует `selected_slot` и ведёт к «Отлично, договорились: … Спасибо и хорошего дня!» без второго подтверждения. Отказ от срока сохраняет порог 0,65. Для встречного срока обязательны прежний проверочный вопрос и отдельное подтверждение; формулировка не меняется. Пользователь сообщил, что сказал «да, верно», а STT распознал «наверное»; это наблюдение ошибки, не установленная причина STT. Изменения STT и других сценариев не входят в решение.
+
+По [уточнению после звонка](/raw/call3-prepared-opening-2026-12-09.md) исходящие call3 и MCP готовят аудио полного приветствия до набора; при ошибке подготовки звонок не начинается. На первой реплике сохраняется классификация намерения, поэтому задержка и сообщение ожидания при медленном Jev возможны. Подготовленное аудио приватно хранится в материалах вызова, межзвонкового аудиокеша нет.
 
 ## Возможность: качественный TTS с кешем
 
@@ -351,3 +353,8 @@ timestamp: 2026-12-09T11:45:37Z
   kind: reversal
   summary: Ясное согласие на исходный срок стало окончательным с порогом 0,80; отдельное подтверждение сохранено только для встречного срока, отказ остаётся на 0,65.
   source: raw/call3-direct-offer-consent-2026-12-09.md
+
+- time: 2026-12-09T14:14:53Z
+  kind: decision
+  summary: Аудио приветствия исходящего собеседования готовится до набора, без отмены классификации первой реплики.
+  source: raw/call3-prepared-opening-2026-12-09.md

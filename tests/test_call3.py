@@ -27,6 +27,10 @@ def setup_call(tmp_path, monkeypatch):
     config.write_text(yaml.safe_dump(data, allow_unicode=True), encoding='utf-8')
     monkeypatch.setenv('DIALOG_LLM_API_KEY', 'test')
     monkeypatch.setenv('TYPESAFE_API_KEY', 'test')
+    from sip_audio_service import record_echo
+    async def synthesize(url, text):
+        return b'\x01\x00' * 160
+    monkeypatch.setattr(record_echo, '_fetch_silero_prompt', synthesize)
     monkeypatch.setattr(sys, 'argv', ['call3', '+712345', '--config', str(config)])
     return config
 
@@ -35,6 +39,7 @@ class FakeProcess:
     def __init__(self, args, *, pass_fds, start_new_session, stdout, stderr, env):
         assert stdout is stderr
         assert env['LOGURU_LEVEL'] == 'WARNING'
+        assert Path(env['SIP_PREPARED_GREETING_PCM']).read_bytes() == b'\x01\x00' * 160
         assert start_new_session
         stdout.write('DEBUG PipelineFlushFrame: internal diagnostic\n')
         stdout.flush()
@@ -382,6 +387,21 @@ def test_structured_recruiter_call_marks_before_originate(setup_call, tmp_path, 
     values = processes[0].config['scenario']['dialog_llm']['interview']
     assert values['slot'] == {'offer': 'в четверг', 'confirmation': 'в четверг'}
     assert values['greeting'] == 'Приглашение?'
+    assert (tmp_path / 'private' / 'greeting.pcm').read_bytes() == b'\x01\x00' * 160
+
+def test_greeting_synthesis_failure_prevents_dial(setup_call, tmp_path, monkeypatch):
+    from sip_audio_service import recruiter_call, record_echo
+
+    async def fail(url, text):
+        raise RuntimeError('unavailable')
+
+    monkeypatch.setattr(record_echo, '_fetch_silero_prompt', fail)
+    monkeypatch.setattr(call3, 'originate', lambda *a, **kw: pytest.fail('dialed'))
+    with pytest.raises(recruiter_call.CallError, match='аудио приветствия'):
+        recruiter_call.run_call(
+            config_path=setup_call, credentials=tmp_path / 'ami.json', sip_port=53305,
+            artifact=tmp_path / 'private', phone='+712345',
+            before_originate=lambda: pytest.fail('marked calling'))
 
 
 def test_fixed_port_children_stop_when_parent_is_killed(tmp_path):

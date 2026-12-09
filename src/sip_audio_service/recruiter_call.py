@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import json
 import os
@@ -17,6 +18,7 @@ import yaml
 from . import call3
 from .config import load_settings
 from .outbound import CallError
+from .spoken_numbers import for_speech
 
 
 def run_call(*, config_path: Path, credentials: Path, sip_port: int, artifact: Path,
@@ -55,12 +57,25 @@ def run_call(*, config_path: Path, credentials: Path, sip_port: int, artifact: P
     address = ipaddress.ip_address(settings.sip_net_interface)
     if address.version != 4 or not re.fullmatch(r'[A-Za-z0-9_.-]+', settings.sip_user):
         raise ValueError('некорректные настройки SIP')
+    from .record_echo import _fetch_silero_prompt
+
+    assert settings.silero_prompt is not None
+    try:
+        greeting_pcm = asyncio.run(_fetch_silero_prompt(
+            settings.silero_prompt[0], for_speech(settings.dialog_llm.interview.greeting)))
+    except RuntimeError as exc:
+        raise CallError(f'Не удалось подготовить аудио приветствия: {exc}') from exc
+    greeting_path = artifact / 'greeting.pcm'
+    fd = os.open(greeting_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, 'wb') as stream:
+        stream.write(greeting_pcm)
     (settings.output_directory / '.trace-next-dialog').touch(mode=0o600, exist_ok=False)
     with ExitStack() as stack:
         fd = os.open(artifact / 'service.log', os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
         log = stack.enter_context(os.fdopen(fd, 'w+', encoding='utf-8'))
         env = os.environ.copy()
         env['LOGURU_LEVEL'] = 'WARNING'
+        env['SIP_PREPARED_GREETING_PCM'] = str(greeting_path.resolve())
         if lock_fd is not None:
             env['SIP_CALL_LOCK_FD'] = str(lock_fd)
             env['SIP_CALL_PARENT_PID'] = str(os.getpid())

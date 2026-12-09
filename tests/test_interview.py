@@ -633,7 +633,8 @@ def test_counterproposal_with_timezone_requires_time_again():
 
 @pytest.mark.parametrize('hangup', [False, True])
 @pytest.mark.parametrize('slow', [False, True])
-def test_audio_discards_speech_started_during_confirmation(tmp_path, monkeypatch, hangup, slow):
+@pytest.mark.parametrize('prepared', [False, True])
+def test_audio_discards_speech_started_during_confirmation(tmp_path, monkeypatch, hangup, slow, prepared):
     import json
     from dataclasses import replace
     from types import SimpleNamespace
@@ -644,6 +645,7 @@ def test_audio_discards_speech_started_during_confirmation(tmp_path, monkeypatch
     async def exercise():
         events = asyncio.Queue()
         spoken = []
+        synthesized = []
         classified = []
         feeders = []
         trace = []
@@ -651,6 +653,10 @@ def test_audio_discards_speech_started_during_confirmation(tmp_path, monkeypatch
         notice_at = None
         closing_started = asyncio.Event()
         controller, model = make_interview()
+        if prepared:
+            greeting_path = tmp_path / 'greeting.pcm'
+            greeting_path.write_bytes(b'\x02\x00' * 160)
+            monkeypatch.setenv('SIP_PREPARED_GREETING_PCM', str(greeting_path))
         controller.settings = replace(
             controller.settings, slot=InterviewSlot('в пятницу в 3', 'В пятницу, 5 декабря, в 15:30'))
 
@@ -675,10 +681,17 @@ def test_audio_discards_speech_started_during_confirmation(tmp_path, monkeypatch
 
         async def synthesize(url, text):
             nonlocal notice_at
+            synthesized.append(text)
             if text == 'Одну минуту.':
                 notice_at = asyncio.get_running_loop().time()
             spoken.append(text)
             return b'\1\0' * 160
+        async def queue_pcm(worker, worker_task, pcm):
+            if pcm == b'\x02\x00' * 160:
+                spoken.append(controller.settings.greeting)
+            return False
+
+        monkeypatch.setattr(record_echo, '_queue_pcm', queue_pcm)
 
         async def speech(text, delay=0.02):
             await asyncio.sleep(delay)
@@ -727,6 +740,9 @@ def test_audio_discards_speech_started_during_confirmation(tmp_path, monkeypatch
         assert result['closing_drained'] is not hangup
         assert result['slot'] == 'В пятницу, 5 декабря, в 15:30'
         assert any('пятого декабря, в пятнадцать часов тридцать минут' in text for text in spoken)
+        if prepared:
+            assert spoken.count(controller.settings.greeting) == 1
+            assert record_echo.for_speech(controller.settings.greeting) not in synthesized
         assert classified == (['алло', 'подходит'] if hangup else ['алло', 'подходит', 'спасибо'])
         assert ('Пожалуйста. Хорошего дня!' in spoken) is not hangup
         selection = next(turn for turn in trace if turn.get('recognized_text') == 'подходит')
