@@ -39,8 +39,8 @@ _TOOLS = [
          'scenario': {'type': 'string', 'enum': ['interview'],
                       'description': 'Сценарий приглашения на собеседование: interview.'},
          'interview_time': {'type': 'string',
-                            'description': 'Одна готовая произносимая фраза, не ISO 8601: '
-                                           '«в четверг, десятого декабря, в десять часов утра».'}},
+                            'description': 'Одна произносимая фраза без часового пояса и слов о местном времени, '
+                                           'не ISO 8601: «в четверг, десятого декабря, в десять часов утра».'}},
         ('idempotency_key', 'scenario', 'phone', 'organization', 'vacancy', 'interview_time'))),
     Tool(name='cancel_call', description='Отменить ожидающий звонок.', input_schema=_schema({'id': _STRING}, ('id',))),
     Tool(name='get_calls', description='Получить задания по идентификаторам.', input_schema=_schema(

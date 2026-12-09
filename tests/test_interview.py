@@ -645,6 +645,23 @@ def test_numeric_counterproposal_is_spoken_without_changing_result():
     asyncio.run(exercise())
 
 
+def test_counterproposal_with_timezone_requires_time_again():
+    async def exercise():
+        controller, model = make_interview()
+        await invited(controller)
+        await deliver(controller, 'нет')
+
+        async def extract(text, *, question):
+            return {'period': None, 'day': 'во вторник', 'time': 'в три по челябинскому времени'}
+
+        model.interview_time = extract
+        question = await deliver(controller, 'вторник')
+        assert question.text == 'А во сколько?'
+        assert controller.result['outcome'] == 'unconfirmed'
+
+    asyncio.run(exercise())
+
+
 @pytest.mark.parametrize('hangup', [False, True])
 @pytest.mark.parametrize('slow', [False, True])
 def test_audio_discards_speech_started_during_confirmation(tmp_path, monkeypatch, hangup, slow):

@@ -16,10 +16,13 @@ from pathlib import Path
 
 from .config import _interview_text
 from .spoken_numbers import for_speech
+from .timezone_text import has_timezone
 
 
 def validate_interview_time(value):
     text = _interview_text(value, 'interview_time')
+    if has_timezone(text):
+        raise ValueError('interview_time должен быть без указания часового пояса и местного времени')
     try:
         for_speech(text)
     except ValueError:

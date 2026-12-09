@@ -61,6 +61,22 @@ def test_unspoken_interview_time_is_rejected_before_queueing(tmp_path, value):
     assert accepted['status'] == 'queued'
 
 
+@pytest.mark.parametrize('value', [
+    'в четверг в десять по челябинскому времени',
+    'в пятницу в три по московскому времени',
+    'в пятницу в три, часовой пояс Екатеринбурга',
+    'в пятницу в три UTC',
+    'в пятницу в три по местному времени',
+    'в пятницу в три, местное время',
+    'в пятницу в три, время местное',
+])
+def test_timezone_in_interview_time_is_rejected_before_queueing(tmp_path, value):
+    q = Queue(tmp_path / 'queue.db')
+    with pytest.raises(ValueError, match='без указания часового пояса'):
+        q.create('key', 'interview', '+712345', 'Компания', 'инженер', value)
+    assert q.claim() is None
+
+
 def test_cleanup_preserves_active_and_never_reuses_events(tmp_path, monkeypatch):
     q = Queue(tmp_path / 'queue.db')
     old = create(q, 'old')

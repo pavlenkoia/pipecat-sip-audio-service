@@ -165,6 +165,10 @@ def test_real_http_mcp_auth_and_idempotency(tmp_path, monkeypatch):
     (200, '', 200, 'invitation_llm_error'),
     (200, 'x' * 4097, 200, 'invitation_llm_error'),
     (200, 'Приглашение\x7f', 200, 'invitation_llm_error'),
+    (200, 'Приходите в четверг в десять по челябинскому времени', 200, 'invitation_mismatch'),
+    (200, 'Приходите в четверг в десять по местному времени', 200, 'invitation_mismatch'),
+    (200, 'Приходите в четверг в десять, местное время', 200, 'invitation_mismatch'),
+    (200, 'Приходите в четверг в десять, время местное', 200, 'invitation_mismatch'),
     (200, 'Приходите в 99:99', 200, 'invitation_llm_error'),
     (200, 'Приглашение', 503, 'invitation_unverified'),
 ])

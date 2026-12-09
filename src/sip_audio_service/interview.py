@@ -2,6 +2,7 @@
 
 from .dialog import ChoiceSpec, Conversation, GuidedReply, InterviewSettings, Jev
 from .spoken_numbers import for_speech
+from .timezone_text import has_timezone
 
 
 INTERVIEW_CHOICE = ChoiceSpec(
@@ -192,6 +193,9 @@ class Interview:
             extracted = dict(extracted)
             for key, value in extracted.items():
                 if isinstance(value, str):
+                    if has_timezone(value):
+                        extracted[key] = False
+                        continue
                     try:
                         for_speech(value)
                     except ValueError:
