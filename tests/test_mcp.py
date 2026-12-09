@@ -1,4 +1,5 @@
 import asyncio
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from aiohttp import ClientSession, web
@@ -134,21 +135,18 @@ def test_real_http_mcp_auth_and_idempotency(tmp_path, monkeypatch):
                     assert 'create_call' not in names
                     create_tool = next(tool for tool in tools.tools if tool.name == 'create_interview_call')
                     assert 'scenario' not in create_tool.input_schema['properties']
-                    assert 'scenario' not in create_tool.input_schema['required']
+                    assert 'ISO 8601' in create_tool.input_schema['properties']['interview_time']['description']
                     assert create_tool.input_schema['additionalProperties'] is False
-                    assert 'не ISO 8601' in create_tool.input_schema['properties']['interview_time']['description']
                     args = {'idempotency_key': 'request', 'phone': '+712345',
                             'organization': 'Эковен', 'vacancy': 'инженер',
-                            'interview_time': 'в четверг, десятого декабря, в два часа дня'}
+                            'interview_time': (datetime.now(timezone(timedelta(hours=5))) +
+                                               timedelta(days=365)).replace(microsecond=0).isoformat()}
                     invalid = await client.call_tool('create_interview_call', {
                         **args, 'idempotency_key': 'invalid-time',
-                        'interview_time': '2026-12-10T10:00:00+05:00'})
-                    assert invalid.is_error and 'произносимой фразой' in invalid.content[0].text
-                    legacy = queue.create(args['idempotency_key'], 'interview', args['phone'],
-                                          args['organization'], args['vacancy'], args['interview_time'])
+                        'interview_time': 'в четверг, десятого декабря, в десять часов'})
+                    assert invalid.is_error
                     first = await client.call_tool('create_interview_call', args)
                     again = await client.call_tool('create_interview_call', args)
-                    assert first.structured_content['id'] == legacy['id']
                     assert first.structured_content['id'] == again.structured_content['id']
                     assert await asyncio.to_thread(entered.wait, 5)
                     assert calls == [first.structured_content['id']]

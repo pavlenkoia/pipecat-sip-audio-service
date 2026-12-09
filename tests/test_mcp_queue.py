@@ -1,10 +1,14 @@
 import pytest
+from datetime import datetime, timedelta, timezone
+import json
+
+FUTURE = (datetime.now(timezone(timedelta(hours=5))) + timedelta(days=365)).replace(microsecond=0).isoformat()
 
 from sip_audio_service.recruiter_queue import Queue
 
 
 def create(q, key, phone='+712345'):
-    return q.create(key, 'interview', phone, ' Эковен ', 'инженер', 'в четверг')
+    return q.create(key, 'interview', phone, ' Эковен ', 'инженер', FUTURE)
 
 
 def test_idempotency_fifo_cancel_and_feed(tmp_path):
@@ -49,15 +53,14 @@ def test_invalid_key(tmp_path, key):
 
 
 @pytest.mark.parametrize('value', [
-    '2026-12-10T10:00:00+05:00', '10.12.2026', '10/12/2026', 'в 25:00', '3-5',
+    '2026-12-10T10:00:00', '10.12.2026', '10/12/2026', 'в 25:00', '3-5',
 ])
 def test_unspoken_interview_time_is_rejected_before_queueing(tmp_path, value):
     q = Queue(tmp_path / 'queue.db')
-    with pytest.raises(ValueError, match='произносимой фразой'):
+    with pytest.raises(ValueError):
         q.create('key', 'interview', '+712345', 'Компания', 'инженер', value)
     assert q.claim() is None
-    accepted = q.create('key', 'interview', '+712345', 'Компания', 'инженер',
-                        'в четверг, десятого декабря, в десять часов утра')
+    accepted = q.create('key', 'interview', '+712345', 'Компания', 'инженер', FUTURE)
     assert accepted['status'] == 'queued'
 
 
@@ -72,7 +75,7 @@ def test_unspoken_interview_time_is_rejected_before_queueing(tmp_path, value):
 ])
 def test_timezone_in_interview_time_is_rejected_before_queueing(tmp_path, value):
     q = Queue(tmp_path / 'queue.db')
-    with pytest.raises(ValueError, match='без указания часового пояса'):
+    with pytest.raises(ValueError):
         q.create('key', 'interview', '+712345', 'Компания', 'инженер', value)
     assert q.claim() is None
 
@@ -289,6 +292,8 @@ def test_legacy_queued_iso_time_fails_before_preparation_or_call(tmp_path, monke
         with q.connect() as db:
             row = db.execute('SELECT request FROM calls WHERE id=?', (job['id'],)).fetchone()
             request = json.loads(row['request'])
+            request.pop('time_format')
+            request.pop('spoken_interview_time')
             request['interview_time'] = '2026-12-10T10:00:00+05:00'
             db.execute('UPDATE calls SET request=? WHERE id=?', (json.dumps(request), job['id']))
         monkeypatch.setattr(sip_audio_mcp, 'load_settings', lambda _: pytest.fail('must not prepare'))
@@ -300,4 +305,98 @@ def test_legacy_queued_iso_time_fails_before_preparation_or_call(tmp_path, monke
         assert result['status'] == 'failed'
         assert result['error_code'] == 'invalid_interview_time'
         assert q.claim() is None
+    asyncio.run(run())
+
+
+def test_expired_retry_and_public_results(tmp_path, monkeypatch):
+    import sip_audio_service.recruiter_queue as queue_module
+
+    q = Queue(tmp_path / 'queue.db')
+    job = create(q, 'one')
+    class Later(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.fromisoformat(FUTURE) + timedelta(seconds=1)
+    monkeypatch.setattr(queue_module, 'datetime', Later)
+    assert create(q, 'one') == job
+    with pytest.raises(ValueError, match='будущем'):
+        create(q, 'new')
+    q.claim()
+    q.finish(job['id'], 'completed', outcome='proposed_time', slot='вечер',
+             proposed_time='в пятницу')
+    result = q.get([job['id']])['calls'][0]
+    assert result['interview_time'] == FUTURE
+    assert result['proposed_time'] == 'в пятницу'
+    assert q.finished()['calls'][0] == result
+
+
+@pytest.mark.parametrize('phase', ['queue', 'originate', 'lock', 'success', 'legacy'])
+def test_worker_time_boundaries_and_speech(tmp_path, monkeypatch, phase):
+    import asyncio
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+    from sip_audio_service import sip_audio_mcp
+
+    async def run():
+        q = Queue(tmp_path / 'queue.db')
+        job = create(q, 'one')
+        if phase == 'legacy':
+            with q.connect() as db:
+                request = json.loads(db.execute('SELECT request FROM calls WHERE id=?', (job['id'],)).fetchone()[0])
+                request.pop('time_format')
+                request.pop('spoken_interview_time')
+                request['interview_time'] = 'в четверг'
+                db.execute('UPDATE calls SET request=? WHERE id=?', (json.dumps(request), job['id']))
+        worker = sip_audio_mcp.Worker(q, tmp_path / 'config', tmp_path / 'ami', 53305,
+                                     tmp_path / 'artifacts', tmp_path / 'lock', 10)
+        monkeypatch.setattr(sip_audio_mcp, 'load_settings', lambda _: SimpleNamespace(
+            dialog_llm=SimpleNamespace(interview=SimpleNamespace(jev_api_key='key'))))
+        class Later(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime.fromisoformat(FUTURE) + timedelta(seconds=1)
+        if phase == 'queue':
+            monkeypatch.setattr(sip_audio_mcp, 'datetime', Later)
+        prepared = []
+        async def prepare(*args):
+            prepared.append(args[-1])
+            if phase == 'originate':
+                monkeypatch.setattr(sip_audio_mcp, 'datetime', Later)
+            return 'invite'
+        monkeypatch.setattr(sip_audio_mcp, 'prepare_invitation', prepare)
+        @contextmanager
+        def lock(*args, **kwargs):
+            if phase == 'lock':
+                monkeypatch.setattr(sip_audio_mcp, 'datetime', Later)
+            yield 1
+        monkeypatch.setattr(sip_audio_mcp, 'call_lock', lock)
+        called = []
+        def call(**kwargs):
+            assert FUTURE not in str(kwargs)
+            assert kwargs['interview_time'] == prepared[0]
+            kwargs['before_originate']()
+            called.append(True)
+            return {'interview': {'outcome': 'selected_slot', 'slot': 'да'},
+                    'technical_error': None, 'technical': {'status': 'completed'}, 'dialogue': []}
+        monkeypatch.setattr(sip_audio_mcp, 'run_call', call)
+        await worker.execute(q.claim())
+        result = q.get([job['id']])['calls'][0]
+        if phase in ('queue', 'originate', 'lock'):
+            assert result['status'] == 'failed'
+            assert result['error_code'] == 'invalid_interview_time'
+            assert not called
+            assert result['interview_time'] == FUTURE
+        else:
+            assert result['status'] == 'completed'
+            assert result['outcome'] == 'selected_slot'
+            assert called
+            assert prepared[0] != FUTURE
+            if phase == 'legacy':
+                assert prepared == ['в четверг']
+                assert 'interview_time' not in result
+            else:
+                from sip_audio_service.interview_datetime import spoken_interview_datetime
+                assert prepared[0] == spoken_interview_datetime(datetime.fromisoformat(FUTURE))
+                assert result['interview_time'] == FUTURE
+        assert bool(prepared) == (phase != 'queue')
     asyncio.run(run())

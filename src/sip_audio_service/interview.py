@@ -9,7 +9,7 @@ INTERVIEW_CHOICE = ChoiceSpec(
     instructions=(
         'Определи смысл всей реплики относительно фазы и последнего вопроса. '
         'Фазы: opening — начало, offer — вопрос, подходит ли предложенный срок, '
-        'confirm_slot — проверка предложенного срока, collect_time — сбор нового срока, '
+        'collect_time — сбор нового срока, '
         'confirm_proposal — проверка нового срока, settled — срок уже подтверждён. '
         'В фазе offer согласие с предложенным временем, включая утвердительное «да» '
         'или однозначный повтор предложенного дня и часа, означает yes. '
@@ -42,7 +42,6 @@ INTERVIEW_CHOICE = ChoiceSpec(
     decisive=frozenset({'yes', 'not_interested', 'busy', 'wrong_number', 'do_not_call', 'stop'}),
     timeout_seconds=2,
     max_attempts=3,
-    tentative_turns=frozenset({('offer', 'yes')}),
 )
 
 _CONDITIONS = 'Все подробности о работе, оплате и условиях вам расскажут на собеседовании.'
@@ -76,11 +75,6 @@ class Interview:
         self.period = self.day = self.time = None
         return self._question('А когда вам было бы удобно?', 'collect_time')
 
-    def _confirmation_text(self) -> str:
-        if self.state == 'confirm_slot':
-            return self.settings.slot.confirmation
-        return self._proposal_text()
-
     def _proposal_text(self) -> str:
         parts = [part for part in (self.period, self.day, self.time) if part]
         text = ', '.join(parts)
@@ -89,8 +83,8 @@ class Interview:
     def _guide(self, prefix: str = '') -> GuidedReply:
         if self.state == 'offer':
             question = self.settings.offer_question
-        elif self.state == 'confirm_slot' or (self.state == 'confirm_proposal' and self.day and self.time):
-            question = f'{self._confirmation_text()}. Вам подходит?'
+        elif self.state == 'confirm_proposal' and self.day and self.time:
+            question = f'{self._proposal_text()}. Вам подходит?'
         elif not self.day and (self.period or self.time or
                                self.last_question == 'В какой день вам удобно?'):
             question = 'Подскажите, в какой день вам удобно?'
@@ -169,18 +163,15 @@ class Interview:
                 return self._guide(f'Мы предлагали {self.settings.slot.offer}. ')
             return self._guide()
         if self.state == 'offer' and intent == 'yes':
-            return self._question(f'{self.settings.slot.confirmation}. Всё верно?', 'confirm_slot')
-        if intent == 'no' and self.state in {'offer', 'confirm_slot', 'confirm_proposal'}:
+            slot = self.settings.slot.confirmation
+            self.result.update(outcome='selected_slot', slot=slot, proposed_time=None)
+            return GuidedReply(
+                f'Отлично, договорились: {slot[0].lower()}{slot[1:]}. Спасибо и хорошего дня!',
+                next_state='settled',
+            )
+        if intent == 'no' and self.state in {'offer', 'confirm_proposal'}:
             return self._collect_other_time()
-        if self.state == 'confirm_slot':
-            if intent == 'yes':
-                slot = self.settings.slot.confirmation
-                self.result.update(outcome='selected_slot', slot=slot, proposed_time=None)
-                return GuidedReply(
-                    f'Отлично, договорились: {slot[0].lower()}{slot[1:]}. Спасибо и хорошего дня!',
-                    next_state='settled',
-                )
-        elif self.state == 'confirm_proposal':
+        if self.state == 'confirm_proposal':
             if intent == 'yes' and self.day and self.time:
                 self.result.update(outcome='proposed_time', slot=None,
                                    proposed_time=' '.join(part for part in (self.period, self.day, self.time) if part))
@@ -188,7 +179,7 @@ class Interview:
                     'Хорошо, согласуем это время с руководителем и перезвоним вам. Спасибо, хорошего дня!',
                     next_state='settled',
                 )
-        if intent == 'proposed_time' and self.state in {'offer', 'confirm_slot', 'collect_time', 'confirm_proposal'}:
+        if intent == 'proposed_time' and self.state in {'offer', 'collect_time', 'confirm_proposal'}:
             extracted = await self.conversation.interview_time(text, question=self.last_question)
             extracted = dict(extracted)
             for key, value in extracted.items():

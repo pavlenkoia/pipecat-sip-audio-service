@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from datetime import datetime, timezone
 
 import json
 import os
@@ -15,6 +16,7 @@ import uuid
 from pathlib import Path
 
 from .config import _interview_text
+from .interview_datetime import parse_interview_datetime, spoken_interview_datetime
 from .spoken_numbers import for_speech
 from .timezone_text import has_timezone
 
@@ -77,15 +79,21 @@ class Queue:
         request = dict(scenario=scenario, phone=phone,
                        organization=_interview_text(organization, 'organization'),
                        vacancy=_interview_text(vacancy, 'vacancy'),
-                       interview_time=validate_interview_time(interview_time))
-        encoded = json.dumps(request, ensure_ascii=False, sort_keys=True)
+                       interview_time=interview_time)
+        parsed = parse_interview_datetime(interview_time)
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
             existing = db.execute('SELECT id,status,request FROM calls WHERE idempotency_key=?', (idempotency_key,)).fetchone()
             if existing:
-                if existing['request'] != encoded:
+                previous = json.loads(existing['request'])
+                if any(previous.get(key) != value for key, value in request.items()):
                     raise ValueError('idempotency_conflict')
                 return {'id': existing['id'], 'status': existing['status']}
+            if parsed <= datetime.now(timezone.utc):
+                raise ValueError('interview_time должен быть в будущем')
+            request['time_format'] = 'iso8601-v1'
+            request['spoken_interview_time'] = spoken_interview_datetime(parsed)
+            encoded = json.dumps(request, ensure_ascii=False, sort_keys=True)
             identifier = str(uuid.uuid4())
             db.execute('INSERT INTO calls(id,idempotency_key,request,status,created) VALUES(?,?,?,?,?)',
                        (identifier, idempotency_key, encoded, 'queued', time.time()))
@@ -113,6 +121,9 @@ class Queue:
         if row is None:
             return None
         result = {'id': row['id'], 'status': row['status']}
+        request = json.loads(row['request'])
+        if request.get('time_format') == 'iso8601-v1':
+            result['interview_time'] = request['interview_time']
         if row['event'] is not None:
             result.update({key: row[key] for key in ('outcome', 'slot', 'proposed_time', 'error_code', 'error_message')})
             result['dialogue'] = json.loads(row['dialogue'])

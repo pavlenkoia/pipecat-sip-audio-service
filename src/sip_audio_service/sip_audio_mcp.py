@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 import fcntl
 import hmac
 import json
@@ -22,6 +23,7 @@ import uvicorn
 from .call3 import _dialogue_events
 from .call_lock import call_lock
 from .config import _bearer_key, load_settings
+from .interview_datetime import parse_interview_datetime
 from .outbound import OriginateUncertain
 from .recruiter_call import run_call
 from .recruiter_invitation import InvitationError, prepare_invitation
@@ -37,8 +39,8 @@ _TOOLS = [
     Tool(name='create_interview_call', description='Поставить в очередь звонок с приглашением на собеседование.', input_schema=_schema(
         {**{key: _STRING for key in ('idempotency_key', 'phone', 'organization', 'vacancy')},
          'interview_time': {'type': 'string',
-                            'description': 'Одна произносимая фраза без часового пояса и слов о местном времени, '
-                                           'не ISO 8601: «в четверг, десятого декабря, в десять часов утра».'}},
+                            'description': 'Дата и время в будущем в формате ISO 8601 с обязательным смещением, '
+                                           'например 2026-12-11T14:00:00+05:00.'}},
         ('idempotency_key', 'phone', 'organization', 'vacancy', 'interview_time'))),
     Tool(name='cancel_call', description='Отменить ожидающий звонок.', input_schema=_schema({'id': _STRING}, ('id',))),
     Tool(name='get_calls', description='Получить задания по идентификаторам.', input_schema=_schema(
@@ -92,12 +94,21 @@ class Worker:
                               dialogue=dialogue)
 
     def call(self, job, greeting, root):
+        def before_originate():
+            self._check_deadline(job.get('_interview_deadline'))
+            self.queue.calling(job['id'], root)
+
         with call_lock(self.lock_path, wait=True) as fd:
             return run_call(config_path=self.config, credentials=self.credentials, sip_port=self.sip_port,
                             artifact=root / uuid.uuid4().hex, phone=job['phone'],
                             organization=job['organization'], vacancy=job['vacancy'],
                             interview_time=job['interview_time'], greeting=greeting, lock_fd=fd,
-                            before_originate=lambda: self.queue.calling(job['id'], root))
+                            before_originate=before_originate)
+
+    @staticmethod
+    def _check_deadline(deadline):
+        if deadline is not None and deadline <= datetime.now(timezone.utc):
+            raise InvitationError('invalid_interview_time', 'Время собеседования уже наступило')
 
     async def execute(self, job):
         root = self.artifacts / job['id']
@@ -105,7 +116,16 @@ class Worker:
             self.queue.set_artifact(job['id'], root)
             root.mkdir(mode=0o700, parents=True, exist_ok=True)
             try:
-                validate_interview_time(job['interview_time'])
+                if job.get('time_format') == 'iso8601-v1':
+                    deadline = parse_interview_datetime(job['interview_time'])
+                    self._check_deadline(deadline)
+                    spoken = job['spoken_interview_time']
+                    job = {key: value for key, value in job.items()
+                           if key not in ('interview_time', 'spoken_interview_time', 'time_format')}
+                    job['interview_time'] = spoken
+                    job['_interview_deadline'] = deadline
+                else:
+                    validate_interview_time(job['interview_time'])
             except ValueError as exc:
                 raise InvitationError('invalid_interview_time', str(exc)) from None
             settings = load_settings(self.config).dialog_llm

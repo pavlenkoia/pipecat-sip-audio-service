@@ -42,7 +42,6 @@ class ChoiceSpec:
     decisive: frozenset[str]
     timeout_seconds: float | None = None
     max_attempts: int = 1
-    tentative_turns: frozenset[tuple[str, str]] = frozenset()
 
 
 REMINDER_CHOICE = ChoiceSpec(
@@ -135,7 +134,7 @@ class Jev:
                     probability = answer["probabilities"][intent]
                     if type(probability) not in (int, float) or not 0 <= probability <= 1:
                         raise ValueError
-                    decisive = intent in self._choice.decisive and (phase, intent) not in self._choice.tentative_turns
+                    decisive = intent in self._choice.decisive
                     minimum = 0.8 if decisive else 0.65
                     accepted = probability >= minimum
                     attempts.append({'status': 'accepted' if accepted else 'low_probability'})

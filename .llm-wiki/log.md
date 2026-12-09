@@ -1,5 +1,9 @@
 # Log
 
+- 2026-12-09T11:45:37Z — новое [решение для call3](/notes/interview-invitation.md): исходный срок фиксируется после ясного согласия без повторного подтверждения; наблюдение ошибки STT и прежняя история сохранены (`raw/call3-direct-offer-consent-2026-12-09.md`).
+
+- 2026-12-09T11:04:30Z — согласован [машинный срок MCP](/notes/interview-invitation.md), заменяющий текстовый вход новых заданий; история и ручной call3 сохранены (`raw/sip-audio-mcp-machine-time-2026-12-09.md`).
+
 - 2026-12-09T10:41:16Z — согласован общий sip-audio MCP и инструмент create_interview_call без scenario; исторические источники сохранены (`raw/sip-audio-mcp-contract-2026-12-09.md`).
 
 - 2026-12-09T10:33:31Z — уточнён запрет слов о местном времени в MCP-звонках (`raw/recruiter-mcp-no-local-wording-2026-12-09.md`).
