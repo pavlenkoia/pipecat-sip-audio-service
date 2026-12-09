@@ -464,6 +464,8 @@ class RecordEcho:
                                 recognition.finish_utterance()
                                 deadline = None
                                 continue
+                            if interview_settings is not None and reminder.state == 'settled':
+                                return
                             if reminder is not None:
                                 response = asyncio.create_task(answer(None if opening else ''))
                                 opening = False
@@ -527,7 +529,11 @@ class RecordEcho:
                                 prompt = False
                             if decision is not None and decision.terminal:
                                 return
-                            deadline = loop.time() + listen_seconds
+                            # Leave a short turn for a final question or thanks, not another scheduling round.
+                            wait = (min(listen_seconds, 2.5)
+                                    if interview_settings is not None and reminder.state == 'settled'
+                                    else listen_seconds)
+                            deadline = loop.time() + wait
                 finally:
                     self.processor.recording = None
                     self.processor.transcriptions = ()

@@ -31,7 +31,7 @@ def test_interview_accepts_response_slower_than_old_deadline(monkeypatch):
         async with TestServer(app) as server, ClientSession() as http:
             monkeypatch.setattr(dialog, '_JEV_ENDPOINT', str(server.make_url('/systemone')))
             jev = dialog.Jev(http, 'key', INTERVIEW_CHOICE)
-            assert await jev.classify('Удобно.', phase='availability', last_question='Вам удобно?') == 'yes'
+            assert await jev.classify('Да.', phase='confirm_slot', last_question='Всё верно?') == 'yes'
         assert calls == 1
         assert jev.last_diagnostic['status'] == 'accepted'
     asyncio.run(exercise())
@@ -52,7 +52,7 @@ def test_two_second_timeout_retries_and_preserves_question(monkeypatch):
             monkeypatch.setattr(dialog, '_JEV_RETRY_BACKOFF', (0, 0))
             jev = dialog.Jev(http, 'key', INTERVIEW_CHOICE)
             start = time.monotonic()
-            assert await jev.classify('Удобно.', phase='availability', last_question='Вам удобно?') == 'yes'
+            assert await jev.classify('Да.', phase='confirm_slot', last_question='Всё верно?') == 'yes'
             assert time.monotonic() - start >= 1.9
         assert len(requests) == 2 and requests[0] == requests[1]
         assert jev.last_diagnostic['attempts'][0]['error_type'] == 'TimeoutError'
@@ -72,7 +72,7 @@ def test_three_attempts_with_real_backoff(monkeypatch):
             monkeypatch.setattr(dialog, '_JEV_ENDPOINT', str(server.make_url('/systemone')))
             jev = dialog.Jev(http, 'key', INTERVIEW_CHOICE)
             start = time.monotonic()
-            assert await jev.classify('Да.', phase='availability', last_question='Вам удобно?') == 'yes'
+            assert await jev.classify('Да.', phase='confirm_slot', last_question='Всё верно?') == 'yes'
             assert time.monotonic() - start >= 1.4
         assert calls == 3
         assert [a['status'] for a in jev.last_diagnostic['attempts']] == ['http_error', 'http_error', 'accepted']
@@ -93,7 +93,7 @@ def test_temporary_server_errors_get_three_attempts(monkeypatch, status):
             monkeypatch.setattr(dialog, '_JEV_ENDPOINT', str(server.make_url('/systemone')))
             monkeypatch.setattr(dialog, '_JEV_RETRY_BACKOFF', (0, 0))
             jev = dialog.Jev(http, 'key', INTERVIEW_CHOICE)
-            assert await jev.classify('Да.', phase='availability', last_question='Вам удобно?') == 'unknown'
+            assert await jev.classify('Да.', phase='confirm_slot', last_question='Всё верно?') == 'unknown'
         assert calls == 3
         assert len(jev.last_diagnostic['attempts']) == 3
         assert jev.last_diagnostic['http_status'] == status
@@ -116,7 +116,7 @@ def test_connection_failure_is_retried(monkeypatch):
             monkeypatch.setattr(dialog, '_JEV_ENDPOINT', str(server.make_url('/systemone')))
             monkeypatch.setattr(dialog, '_JEV_RETRY_BACKOFF', (0, 0))
             jev = dialog.Jev(http, 'key', INTERVIEW_CHOICE)
-            assert await jev.classify('Да.', phase='availability', last_question='Вам удобно?') == 'yes'
+            assert await jev.classify('Да.', phase='confirm_slot', last_question='Всё верно?') == 'yes'
         assert calls == 3
         assert [item['status'] for item in jev.last_diagnostic['attempts']] == ['error', 'error', 'accepted']
     asyncio.run(exercise())
@@ -135,7 +135,7 @@ def test_retry_after_is_honoured(monkeypatch):
             monkeypatch.setattr(dialog, '_JEV_ENDPOINT', str(server.make_url('/systemone')))
             jev = dialog.Jev(http, 'key', INTERVIEW_CHOICE)
             start = time.monotonic()
-            assert await jev.classify('Да.', phase='availability', last_question='Вам удобно?') == 'yes'
+            assert await jev.classify('Да.', phase='confirm_slot', last_question='Всё верно?') == 'yes'
             assert time.monotonic() - start >= 0.65
         assert calls == 2
     asyncio.run(exercise())
@@ -162,7 +162,7 @@ def test_permanent_error_or_uncertain_result_is_not_retried(monkeypatch, failure
         async with TestServer(app) as server, ClientSession() as http:
             monkeypatch.setattr(dialog, '_JEV_ENDPOINT', str(server.make_url('/systemone')))
             jev = dialog.Jev(http, 'key', INTERVIEW_CHOICE)
-            assert await jev.classify('Да.', phase='availability', last_question='Вам удобно?') == 'unknown'
+            assert await jev.classify('Да.', phase='confirm_slot', last_question='Всё верно?') == 'unknown'
         assert calls == 1
     asyncio.run(exercise())
 
@@ -185,12 +185,12 @@ def test_three_timeouts_and_cancellation(monkeypatch):
             monkeypatch.setattr(dialog, '_JEV_RETRY_BACKOFF', (0, 0))
             short = replace(INTERVIEW_CHOICE, timeout_seconds=0.03)
             jev = dialog.Jev(http, 'key', short)
-            assert await jev.classify('Да.', phase='availability', last_question='Вам удобно?') == 'unknown'
+            assert await jev.classify('Да.', phase='confirm_slot', last_question='Всё верно?') == 'unknown'
             assert calls == 3
             assert all(a['error_type'] == 'TimeoutError' for a in jev.last_diagnostic['attempts'])
             calls = 0
             started.clear()
-            pending = asyncio.create_task(jev.classify('Да.', phase='availability', last_question='Вам удобно?'))
+            pending = asyncio.create_task(jev.classify('Да.', phase='confirm_slot', last_question='Всё верно?'))
             await asyncio.wait_for(started.wait(), 1)
             pending.cancel()
             with pytest.raises(asyncio.CancelledError):

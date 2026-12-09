@@ -254,7 +254,7 @@ def load_settings(path: str | Path) -> Settings:
     if dialog_llm is not None and dialog_llm.interview is not None:
         if "prompt_text" in scenario:
             raise ValueError('interview generates its greeting; remove scenario.prompt_text')
-        prompt_text = f'Здравствуйте! Звоню из компании „{dialog_llm.interview.organization}“. Вам сейчас удобно говорить?'
+        prompt_text = dialog_llm.interview.greeting
     if silero_url is not None or prompt_text is not None:
         if (silero_url is None or not isinstance(prompt_text, str)
                 or not prompt_text.strip() or len(prompt_text.encode()) > 4096):

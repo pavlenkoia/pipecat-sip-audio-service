@@ -185,7 +185,8 @@ def test_interview_config_generates_greeting_without_wav(tmp_path, monkeypatch):
     ]
     assert settings.silero_prompt == (
         "http://127.0.0.1/tts",
-        "Здравствуйте! Звоню из компании „Компания“. Вам сейчас удобно говорить?",
+        "Здравствуйте! Вы отправляли резюме в компанию «Компания» на вакансию инженера. "
+        "Хотим пригласить вас на собеседование. Вам удобно в четверг или в пятницу?",
     )
     assert "choice-key" not in repr(interview)
 

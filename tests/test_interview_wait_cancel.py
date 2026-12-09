@@ -152,8 +152,6 @@ def test_slow_jev_and_llm_share_one_wait_notice(tmp_path, monkeypatch):
         async def drain():
             text = spoken[-1]
             if text == settings.greeting:
-                feeds.append(asyncio.create_task(speech('да')))
-            elif text.startswith('Вы откликались'):
                 feeds.append(asyncio.create_task(speech('понедельник')))
             elif text.startswith('В понедельник, в шесть'):
                 feeds.append(asyncio.create_task(speech('да')))
@@ -166,7 +164,8 @@ def test_slow_jev_and_llm_share_one_wait_notice(tmp_path, monkeypatch):
             await asyncio.wait_for(task, 2)
             assert spoken.count('Одну минуту, пожалуйста.') == 1
             assert 'Одну минуту.' not in spoken
-            assert any(text.startswith('Хорошо, в понедельник в шесть.') for text in spoken)
+            assert ('Хорошо, согласуем это время с руководителем и перезвоним вам. Спасибо, хорошего дня!'
+                    in spoken)
         finally:
             for feed in feeds:
                 feed.cancel()

@@ -187,7 +187,10 @@ class InterviewSettings:
 
     @property
     def greeting(self) -> str:
-        return f"Здравствуйте! Звоню из компании „{self.organization}“. Вам сейчас удобно говорить?"
+        first, second = self.slots
+        return (f'Здравствуйте! Вы отправляли резюме в компанию «{self.organization}» '
+                f'на вакансию {self.vacancy}. Хотим пригласить вас на собеседование. '
+                f'Вам удобно {first.offer} или {second.offer}?')
 
 
 @dataclass(frozen=True, slots=True)
