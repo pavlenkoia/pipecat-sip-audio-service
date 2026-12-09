@@ -3,8 +3,8 @@ type: Note
 title: Согласование времени собеседования
 description: Управляемый звонок с одним предложенным сроком и сбором встречного предложения без бронирования.
 tags: [dialog, interview, outbound]
-sources: [raw/call3-interview-plan-2026-12-08.md, raw/call3-automatic-service-2026-12-08.md, raw/call3-repeat-feedback-2026-12-08.md, raw/recruiter-tts-cache-proposal-2026-12-08.md, raw/call3-ekaterina-voice-2026-12-08.md, raw/call3-ekaterina-rejected-2026-12-08.md, raw/call3-spoken-numbers-2026-12-08.md, raw/call3-choice-feedback-2026-12-08.md, raw/call3-jev-diagnostics-correction-2026-12-08.md, raw/call3-jev-choice-check-2026-12-08.md, raw/call3-natural-closing-2026-12-08.md, raw/call3-time-question-trace-2026-12-08.md, raw/call3-conversation-guidance-2026-12-08.md, raw/call3-time-question-jev-check-2026-12-08.md, raw/call3-availability-timeout-2026-12-08.md, raw/call3-jev-latency-retries-study-2026-12-08.md, raw/call3-jev-retry-decision-2026-12-08.md, raw/call3-dialogue-v6-2026-12-09.md, raw/call3-opt-out-result-2026-12-09.md, raw/call3-other-day-trace-2026-12-09.md, raw/call3-single-offer-decision-2026-12-09.md, raw/call3-jev-offer-threshold-2026-12-09.md, raw/call3-opening-and-early-turn-trace-2026-12-09.md, raw/call3-wait-for-first-speech-2026-12-09.md]
-timestamp: 2026-12-09T06:18:38Z
+sources: [raw/call3-interview-plan-2026-12-08.md, raw/call3-automatic-service-2026-12-08.md, raw/call3-repeat-feedback-2026-12-08.md, raw/recruiter-tts-cache-proposal-2026-12-08.md, raw/call3-ekaterina-voice-2026-12-08.md, raw/call3-ekaterina-rejected-2026-12-08.md, raw/call3-spoken-numbers-2026-12-08.md, raw/call3-choice-feedback-2026-12-08.md, raw/call3-jev-diagnostics-correction-2026-12-08.md, raw/call3-jev-choice-check-2026-12-08.md, raw/call3-natural-closing-2026-12-08.md, raw/call3-time-question-trace-2026-12-08.md, raw/call3-conversation-guidance-2026-12-08.md, raw/call3-time-question-jev-check-2026-12-08.md, raw/call3-availability-timeout-2026-12-08.md, raw/call3-jev-latency-retries-study-2026-12-08.md, raw/call3-jev-retry-decision-2026-12-08.md, raw/call3-dialogue-v6-2026-12-09.md, raw/call3-opt-out-result-2026-12-09.md, raw/call3-other-day-trace-2026-12-09.md, raw/call3-single-offer-decision-2026-12-09.md, raw/call3-jev-offer-threshold-2026-12-09.md, raw/call3-opening-and-early-turn-trace-2026-12-09.md, raw/call3-wait-for-first-speech-2026-12-09.md, raw/call3-whisper-crosscheck-2026-12-09.md]
+timestamp: 2026-12-09T06:25:10Z
 ---
 
 # Согласование времени собеседования
@@ -48,6 +48,8 @@ timestamp: 2026-12-09T06:18:38Z
 В [следующем звонке](/raw/call3-jev-offer-threshold-2026-12-09.md) STT и выбор Jev были корректны: «Угу» — `yes` (0,75), «Мне так неудобно» — `no` (0,78). Оба ответа не достигли порога 0,80. В `call3` порог для согласия на исходное предложение и отказа от срока теперь 0,65: бот лишь задаёт следующий вопрос. Для окончательного согласия и исходов, завершающих разговор, порог остаётся 0,80; политики напоминания и повторов Jev не изменены.
 
 В [телефонной трассе после правки порога](/raw/call3-opening-and-early-turn-trace-2026-12-09.md) до приглашения нет принятой реплики, что соответствует запуску по таймеру тишины 2,5 с. Первый ответ STT передал как «Угу, ладно.» и бот перешёл к проверке даты; следующий отрезок отброшен защитой хода. Первого «неудобно» по одной трассе локализовать нельзя. Позднее «Нет» принято как отказ от срока, итог звонка — `proposed_time`.
+
+[Сверка того же WAV локальным Whisper](/raw/call3-whisper-crosscheck-2026-12-09.md) указывает на отрицание около 14–16 с: несколько совмещённых фрагментов Whisper распознал с «нет», однако точные слова меняются с границами. GigaAM разбил речь на два отрезка, и второй не попал в Jev. Маркер отбрасывания не различает подготовку ответа и уже слышимый TTS, поэтому не доказывает проблему именно в защитных 400 мс после вывода.
 
 По [решению пользователя](/raw/call3-wait-for-first-speech-2026-12-09.md) `call3` больше не начинает приглашение по таймеру тишины. Если за 10 с не началась первая принятая реплика, бот завершает вызов молча с `unconfirmed`; пустое распознавание не запускает приветствие и не сбрасывает начальный таймер. Настройки VAD, защитный хвост и сценарий напоминания не менялись.
 
@@ -180,3 +182,8 @@ timestamp: 2026-12-09T06:18:38Z
   kind: decision
   summary: Приветствие Call3 ждёт разборчивой реплики; вместо приветствия по тишине звонок завершается молча после 10 секунд ожидания.
   source: raw/call3-wait-for-first-speech-2026-12-09.md
+
+- time: 2026-12-09T06:25:10Z
+  kind: evidence
+  summary: Локальный Whisper на совмещённом WAV указывает на раннее отрицание; точные слова и момент относительно слышимого TTS не установлены.
+  source: raw/call3-whisper-crosscheck-2026-12-09.md
