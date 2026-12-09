@@ -186,6 +186,14 @@ def test_interview_config_generates_greeting_without_wav(tmp_path, monkeypatch):
     assert "choice-key" not in repr(interview)
 
 
+@pytest.mark.parametrize('field', ['offer', 'confirmation'])
+def test_interview_rejects_technical_date_before_startup(tmp_path, monkeypatch, field):
+    config = _interview_config(tmp_path, monkeypatch)
+    config['scenario']['dialog_llm']['interview']['slot'][field] = '2026-12-10T10:00:00+05:00'
+    with pytest.raises(ValueError, match='speakable phrase'):
+        load_settings(_config(tmp_path, yaml.safe_dump(config, allow_unicode=True)))
+
+
 @pytest.mark.parametrize("case", [
     "missing_slot", "legacy_slots", "list_slot", "extra_interview",
     "extra_slot", "empty", "control", "too_long", "reminder", "prompt",

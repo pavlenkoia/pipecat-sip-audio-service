@@ -22,7 +22,11 @@ def test_spoken_numbers(text, expected):
     assert for_speech(text) == expected
 
 
-@pytest.mark.parametrize('text', ['31.12.2026', '3-5', '-3', '25:00', '12:75', '10000', '32 мая'])
+@pytest.mark.parametrize('text', [
+    '31.12.2026', '3-5', '-3', '25:00', '12:75', '10000', '32 мая',
+    '2026-12-10T10:00:00+05:00', '2026 12 10', '2026, 12, 10',
+    '10:00:00', '10:00Z', '10:00+05:00',
+])
 def test_ambiguous_or_invalid_numbers_are_not_spoken_as_something_else(text):
     with pytest.raises(ValueError):
         for_speech(text)

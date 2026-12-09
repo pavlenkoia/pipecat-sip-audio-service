@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
 import ipaddress
 import os
 from pathlib import Path
@@ -13,6 +14,15 @@ import sys
 import time
 
 from .config import load_settings
+
+
+def _terminate_with_parent(expected_parent: int, *, reset_signal: bool = False) -> None:
+    if reset_signal:
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    if ctypes.CDLL(None, use_errno=True).prctl(1, signal.SIGTERM) != 0:
+        raise OSError(ctypes.get_errno(), 'cannot configure parent-death signal')
+    if os.getppid() != expected_parent:
+        os.kill(os.getpid(), signal.SIGTERM)
 
 
 def _udp_ports(pid: int, address: str) -> set[int]:
@@ -65,6 +75,8 @@ def main() -> int:
 
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, stop)
+    if 'SIP_CALL_LOCK_FD' in os.environ:
+        _terminate_with_parent(int(os.environ['SIP_CALL_PARENT_PID']))
     try:
         settings = load_settings(args.config)
         address = settings.sip_net_interface
@@ -77,7 +89,11 @@ def main() -> int:
         # Fail before starting the SIP service if the stable port is unavailable.
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
             probe.bind((address, args.port))
-        service = subprocess.Popen([sys.executable, '-m', 'sip_audio_service', '--config', args.config])
+        lock_fds = (int(os.environ['SIP_CALL_LOCK_FD']),) if 'SIP_CALL_LOCK_FD' in os.environ else ()
+        parent_pid = os.getpid()
+        child_setup = (lambda: _terminate_with_parent(parent_pid, reset_signal=True)) if lock_fds else None
+        service = subprocess.Popen([sys.executable, '-m', 'sip_audio_service', '--config', args.config],
+                                   pass_fds=lock_fds, preexec_fn=child_setup)
         internal_port = _wait_for_port(service, address)
         if internal_port == args.port:
             raise RuntimeError("SIP stack selected the reserved forwarding port")
@@ -87,6 +103,8 @@ def main() -> int:
              f'UDP4-RECVFROM:{args.port},bind={address},fork',
              f'UDP4:{address}:{internal_port}'],
             start_new_session=True,
+            pass_fds=lock_fds,
+            preexec_fn=child_setup,
         )
         _wait_for_port(proxy, address, args.port)
         if args.ready_fd is not None:

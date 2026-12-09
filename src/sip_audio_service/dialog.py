@@ -186,6 +186,7 @@ class InterviewSettings:
     vacancy: str
     slot: InterviewSlot
     jev_api_key: str = field(repr=False)
+    prepared_greeting: str | None = None
 
     @property
     def offer_question(self) -> str:
@@ -193,6 +194,8 @@ class InterviewSettings:
 
     @property
     def greeting(self) -> str:
+        if self.prepared_greeting is not None:
+            return self.prepared_greeting
         return (f'Здравствуйте! Вы отправляли резюме в компанию «{self.organization}» '
                 f'на вакансию {self.vacancy}. Хотим пригласить вас на собеседование. '
                 f'{self.offer_question}')

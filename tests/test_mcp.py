@@ -1,0 +1,213 @@
+import asyncio
+
+import pytest
+from aiohttp import ClientSession, web
+from aiohttp.test_utils import TestServer
+
+from sip_audio_service import dialog
+from sip_audio_service.dialog import DialogLLMSettings
+from sip_audio_service.recruiter_invitation import InvitationError, prepare_invitation
+from sip_audio_service.recruiter_queue import Queue
+
+
+@pytest.mark.parametrize(('verdict', 'probability', 'expected'), [
+    ('matches', .8, None), ('mismatch', .99, 'invitation_mismatch'),
+    ('unknown', .99, 'invitation_unverified'),
+    ('matches', .79, 'invitation_unverified'),
+])
+def test_invitation_verified_and_cached(tmp_path, monkeypatch, verdict, probability, expected):
+    async def run():
+        calls = []
+        async def llm(request):
+            data = await request.json()
+            calls.append(('llm', data))
+            return web.json_response({'choices': [{'message': {'content': 'Здравствуйте! Приходите в четверг?'}}]})
+        async def jev(request):
+            data = await request.json()
+            calls.append(('jev', data))
+            return web.json_response({'answers': {'intent': {'type': 'choice', 'choice': verdict,
+                                      'probabilities': {verdict: probability}}}})
+        app = web.Application()
+        app.router.add_post('/llm', llm)
+        app.router.add_post('/jev', jev)
+        async with TestServer(app) as server, ClientSession() as http:
+            monkeypatch.setattr(dialog, '_JEV_ENDPOINT', str(server.make_url('/jev')))
+            settings = DialogLLMSettings(str(server.make_url('/llm')), 'model', 'secret')
+            queue = Queue(tmp_path / 'queue.db')
+            async def prepare(vacancy='инженер'):
+                return await prepare_invitation(queue, settings, 'jev-key', http, 'Эковен', vacancy, 'в четверг')
+            if expected:
+                with pytest.raises(InvitationError) as exc:
+                    await prepare()
+                assert exc.value.code == expected
+                with pytest.raises(InvitationError):
+                    await prepare()
+                assert len(calls) == 4
+            else:
+                assert await prepare() == await prepare()
+                assert len(calls) == 2
+                await prepare('разработчик')
+                assert len(calls) == 4
+            assert all('+712345' not in str(body) for _, body in calls)
+    asyncio.run(run())
+
+
+def test_prepared_greeting_is_used_for_opening(monkeypatch):
+    from sip_audio_service.config import _dialog_settings
+    from sip_audio_service.interview import Interview
+
+    monkeypatch.setenv('DIALOG_LLM_API_KEY', 'test')
+    monkeypatch.setenv('TYPESAFE_API_KEY', 'test')
+    config = {'base_url': 'http://localhost/v1', 'model': 'model',
+              'interview': {'organization': 'Эковен', 'vacancy': 'инженер',
+                            'slot': {'offer': 'в четверг', 'confirmation': 'в четверг'},
+                            'greeting': 'Проверенное приглашение?'}}
+    settings = _dialog_settings(config).interview
+    class Model:
+        async def classify(self, text, **kwargs):
+            return 'unknown'
+    async def run():
+        model = Model()
+        controller = Interview(settings, model, model)
+        assert (await controller.reply('алло')).text == 'Проверенное приглашение?'
+    asyncio.run(run())
+
+
+def test_real_http_mcp_auth_and_idempotency(tmp_path, monkeypatch):
+    import socket
+    import threading
+    from types import SimpleNamespace
+    from contextlib import contextmanager
+    import httpx2
+    import uvicorn
+    from mcp import Client
+    from mcp.client.streamable_http import streamable_http_client
+    from sip_audio_service import recruiter_mcp
+
+    @contextmanager
+    def fake_lock(path, *, wait=False):
+        yield 1
+    monkeypatch.setattr(recruiter_mcp, 'call_lock', fake_lock)
+
+    async def run():
+        queue = Queue(tmp_path / 'queue.db')
+        worker = recruiter_mcp.Worker(queue, tmp_path / 'config', tmp_path / 'ami', 53305,
+                                      tmp_path / 'artifacts', tmp_path / 'sip.lock', 10)
+        monkeypatch.setattr(recruiter_mcp, 'load_settings', lambda _: SimpleNamespace(
+            dialog_llm=SimpleNamespace(interview=SimpleNamespace(jev_api_key='key'))))
+        async def prepare(*args):
+            return 'invite'
+        monkeypatch.setattr(recruiter_mcp, 'prepare_invitation', prepare)
+        entered, release = threading.Event(), threading.Event()
+        calls = []
+        def fake_call(job, greeting, root):
+            queue.calling(job['id'], root)
+            calls.append(job['id'])
+            entered.set()
+            assert release.wait(5)
+            return {'interview': {'outcome': 'unconfirmed'}, 'technical_error': None,
+                    'technical': {'status': 'completed'}, 'dialogue': []}
+        worker.call = fake_call
+        app = recruiter_mcp.create_app(queue, worker, 'secret', tmp_path / 'single.lock')
+        sock = socket.socket()
+        sock.bind(('127.0.0.1', 0))
+        sock.listen()
+        url = f'http://127.0.0.1:{sock.getsockname()[1]}/mcp'
+        server = uvicorn.Server(uvicorn.Config(app, log_level='error', lifespan='on'))
+        task = asyncio.create_task(server.serve(sockets=[sock]))
+        try:
+            for _ in range(200):
+                if server.started:
+                    break
+                await asyncio.sleep(.01)
+            assert server.started
+            async with httpx2.AsyncClient() as http:
+                assert (await http.post(url)).status_code == 401
+            async with httpx2.AsyncClient(headers={'Authorization': 'Bearer secret'},
+                                          timeout=httpx2.Timeout(30, read=300)) as http:
+                transport = streamable_http_client(url, http_client=http)
+                async with Client(transport) as client:
+                    tools = await client.list_tools()
+                    create_tool = next(tool for tool in tools.tools if tool.name == 'create_call')
+                    assert create_tool.input_schema['properties']['scenario']['enum'] == ['interview']
+                    assert 'не ISO 8601' in create_tool.input_schema['properties']['interview_time']['description']
+                    args = {'idempotency_key': 'request', 'scenario': 'interview', 'phone': '+712345',
+                            'organization': 'Эковен', 'vacancy': 'инженер',
+                            'interview_time': 'в четверг, десятого декабря, в два часа дня'}
+                    invalid = await client.call_tool('create_call', {
+                        **args, 'idempotency_key': 'invalid-time',
+                        'interview_time': '2026-12-10T10:00:00+05:00'})
+                    assert invalid.is_error and 'произносимой фразой' in invalid.content[0].text
+                    first = await client.call_tool('create_call', args)
+                    again = await client.call_tool('create_call', args)
+                    assert first.structured_content['id'] == again.structured_content['id']
+                    assert await asyncio.to_thread(entered.wait, 5)
+                    assert calls == [first.structured_content['id']]
+                    conflict = await client.call_tool('create_call', {**args, 'phone': '+712346'})
+                    assert conflict.is_error and 'idempotency_conflict' in conflict.content[0].text
+                    extra = await client.call_tool('create_call', {**args, 'extra': 'x'})
+                    assert extra.is_error
+                    queued = await client.call_tool('create_call', {**args, 'idempotency_key': 'second'})
+                    cancelled = await client.call_tool('cancel_call', {'id': queued.structured_content['id']})
+                    assert cancelled.structured_content['status'] == 'cancelled'
+                    feed = await client.call_tool('list_finished', {})
+                    assert feed.structured_content['calls'][0]['status'] == 'cancelled'
+        finally:
+            release.set()
+            server.should_exit = True
+            await task
+            sock.close()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(('llm_status', 'text', 'jev_status', 'code'), [
+    (500, 'ignored', 200, 'invitation_llm_error'),
+    (200, '', 200, 'invitation_llm_error'),
+    (200, 'x' * 4097, 200, 'invitation_llm_error'),
+    (200, 'Приглашение\x7f', 200, 'invitation_llm_error'),
+    (200, 'Приходите в 99:99', 200, 'invitation_llm_error'),
+    (200, 'Приглашение', 503, 'invitation_unverified'),
+])
+def test_failed_invitation_is_not_cached(tmp_path, monkeypatch, llm_status, text, jev_status, code):
+    async def run():
+        calls = []
+        async def llm(request):
+            calls.append('llm')
+            if llm_status != 200:
+                return web.Response(status=llm_status)
+            return web.json_response({'choices': [{'message': {'content': text}}]})
+        async def jev(request):
+            calls.append('jev')
+            return web.Response(status=jev_status)
+        app = web.Application()
+        app.router.add_post('/llm', llm)
+        app.router.add_post('/jev', jev)
+        async with TestServer(app) as server, ClientSession() as http:
+            monkeypatch.setattr(dialog, '_JEV_ENDPOINT', str(server.make_url('/jev')))
+            settings = DialogLLMSettings(str(server.make_url('/llm')), 'model', 'secret')
+            queue = Queue(tmp_path / 'queue.db')
+            for _ in range(2):
+                with pytest.raises(InvitationError) as exc:
+                    await prepare_invitation(queue, settings, 'key', http, 'Компания', 'инженер', 'в четверг')
+                assert exc.value.code == code
+            assert calls.count('llm') == 2
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('failed_service', ['llm', 'jev'])
+def test_invitation_network_failure_fails_before_call(tmp_path, monkeypatch, failed_service):
+    async def run():
+        app = web.Application()
+        async def llm(request):
+            return web.json_response({'choices': [{'message': {'content': 'Приходите в четверг?'}}]})
+        app.router.add_post('/llm', llm)
+        async with TestServer(app) as server, ClientSession() as http:
+            endpoint = 'http://127.0.0.1:1/llm' if failed_service == 'llm' else str(server.make_url('/llm'))
+            monkeypatch.setattr(dialog, '_JEV_ENDPOINT', 'http://127.0.0.1:1/jev')
+            settings = DialogLLMSettings(endpoint, 'model', 'secret')
+            with pytest.raises(InvitationError) as exc:
+                await prepare_invitation(Queue(tmp_path / 'queue.db'), settings, 'key', http,
+                                         'Компания', 'инженер', 'в четверг')
+            assert exc.value.code == ('invitation_llm_error' if failed_service == 'llm'
+                                      else 'invitation_unverified')
+    asyncio.run(run())

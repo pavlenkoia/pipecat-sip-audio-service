@@ -27,6 +27,7 @@ def wrapper(tmp_path):
     script.chmod(0o755)
     log = tmp_path / 'systemctl.log'
     env = dict(os.environ, PATH=f'{binary}:{os.environ["PATH"]}', LOG=str(log),
+               PYTHONPATH=str(Path('src').resolve()),
                DIALOG_LLM_API_KEY='key', TYPESAFE_API_KEY='key')
     return script, root, log, env
 
@@ -69,3 +70,37 @@ def test_signal_restores_service(wrapper):
         if process.poll() is None:
             process.kill()
             process.wait()
+
+
+def test_manual_call_excludes_recruiter_lock(wrapper):
+    from sip_audio_service.call_lock import call_lock
+
+    script, root, log, env = wrapper
+    env['BLOCK'] = '1'
+    process = subprocess.Popen([script, '+123'], env=env)
+    try:
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline and (not log.exists() or 'stop' not in log.read_text()):
+            time.sleep(.01)
+        assert log.exists() and 'stop' in log.read_text()
+        with pytest.raises(BlockingIOError):
+            with call_lock(root / 'data/calls/.call.lock'):
+                pytest.fail('lock must be exclusive')
+    finally:
+        process.send_signal(signal.SIGTERM)
+        process.wait(timeout=5)
+
+
+def test_call2_respects_shared_sip_lock(tmp_path):
+    import fcntl
+    root = tmp_path / 'project'
+    (root / 'data/calls').mkdir(parents=True)
+    script = tmp_path / 'call2'
+    script.write_text(Path('deploy/call2').read_text().replace(
+        '/home/pav/projects/pipecat-sip-audio-service', str(root)))
+    script.chmod(0o755)
+    with (root / 'data/calls/.call.lock').open('w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        result = subprocess.run([script, '+123'], capture_output=True, text=True)
+    assert result.returncode == 1
+    assert 'параллельный запуск запрещён' in result.stderr

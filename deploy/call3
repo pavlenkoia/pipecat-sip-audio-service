@@ -34,41 +34,4 @@ if [[ -z ${DIALOG_LLM_API_KEY:-} || -z ${TYPESAFE_API_KEY:-} ]]; then
     source "$HOME/.config/sip-audio-service/dialog.env"
     set +a
 fi
-marker=data/calls/.trace-next-dialog
-if ! (set -C; : > "$marker") 2>/dev/null; then
-    echo 'Уже ожидается или выполняется звонок; параллельный запуск запрещён.' >&2
-    exit 1
-fi
-restore=0
-child=
-cleanup() {
-    status=$?
-    trap - EXIT INT TERM
-    if [[ -n $child ]]; then
-        kill -TERM "$child" 2>/dev/null || true
-        wait "$child" 2>/dev/null || true
-    fi
-    if [[ $restore = 1 ]]; then
-        if ! systemctl --user start sip-audio.service; then
-            echo 'Не удалось восстановить sip-audio.service.' >&2
-            status=1
-        fi
-    fi
-    rm -f "$marker"
-    exit "$status"
-}
-trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-if systemctl --user is-active --quiet sip-audio.service; then
-    restore=1
-    systemctl --user stop sip-audio.service
-fi
-"$command" "$@" &
-child=$!
-set +e
-wait "$child"
-status=$?
-set -e
-child=
-exit "$status"
+exec .venv/bin/python -m sip_audio_service.call_lock data/calls/.call.lock "$command" "$@"

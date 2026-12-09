@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import ExitStack
-import ipaddress
 import json
 import os
 from pathlib import Path
@@ -18,7 +16,6 @@ import time
 
 import yaml
 
-from .config import load_settings
 from .outbound import CallError, OriginateRejected, OriginateUncertain, originate, wait_for_session
 
 
@@ -95,37 +92,77 @@ def _result(session: Path) -> tuple[str, str | None]:
     return message if error is None or outcome != 'unconfirmed' else '', error
 
 
-def _dialogue(session: Path) -> str:
+def _dialogue_events(session: Path, *, strict: bool = True) -> list[dict]:
     try:
-        with (session / 'dialog_trace.json').open(encoding='utf-8') as stream:
-            trace = json.load(stream)
-    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        text = (session / 'dialog_trace.json').read_text(encoding='utf-8')
+    except (OSError, UnicodeError) as exc:
         raise ValueError('Не удалось прочитать диагностическую трассу вызова') from exc
+    try:
+        trace = json.loads(text)
+    except json.JSONDecodeError as exc:
+        if strict:
+            raise ValueError('Не удалось прочитать диагностическую трассу вызова') from exc
+        match = re.match(r'\s*\{\s*"turns"\s*:\s*\[', text)
+        if match is None:
+            raise ValueError('Неверный формат диагностической трассы вызова') from exc
+        decoder = json.JSONDecoder()
+        turns = []
+        position = match.end()
+        while position < len(text):
+            position = re.match(r'[\s,]*', text[position:]).end() + position
+            try:
+                turn, position = decoder.raw_decode(text, position)
+            except json.JSONDecodeError:
+                break
+            turns.append(turn)
+        trace = {'turns': turns}
     if not isinstance(trace, dict) or not isinstance(trace.get('turns'), list):
         raise ValueError('Неверный формат диагностической трассы вызова')
 
-    lines = []
+    events = []
     for turn in trace['turns']:
         if not isinstance(turn, dict):
-            raise ValueError('Неверный формат диагностической трассы вызова')
+            if strict:
+                raise ValueError('Неверный формат диагностической трассы вызова')
+            continue
         if 'event' in turn:
             continue
         text = turn.get('recognized_text')
         if isinstance(text, str):
             text = ''.join(c if c.isprintable() else ' ' for c in text).strip()
-            lines.append(f'Собеседник (распознавание): {text or "[пусто]"}')
+            events.append({'speaker': 'caller', 'text': text, 'recognized': True})
         elif turn.get('listen_finished') is False:
-            lines.append('Собеседник: [реплика не распознана до завершения звонка]')
+            events.append({'speaker': 'caller', 'text': None, 'recognized': False})
         if turn.get('wait_announced'):
-            lines.append('Бот (попытка вывода): Одну минуту.')
+            events.append({'speaker': 'bot', 'text': 'Одну минуту.', 'attempted': True, 'drained': False})
         reply = turn.get('reply_text')
         if isinstance(reply, str) and reply.strip():
             reply = ''.join(c if c.isprintable() else ' ' for c in reply).strip()
-            label = 'Бот' if turn.get('reply_drained') else 'Бот (вывод не завершён)'
-            lines.append(f'{label}: {reply}')
+            events.append({'speaker': 'bot', 'text': reply, 'attempted': False,
+                           'drained': bool(turn.get('reply_drained'))})
+    return events
+
+
+def _format_dialogue(events: list[dict]) -> str:
+    lines = []
+    for event in events:
+        if event['speaker'] == 'caller':
+            if event['recognized']:
+                lines.append(f'Собеседник (распознавание): {event["text"] or "[пусто]"}')
+            else:
+                lines.append('Собеседник: [реплика не распознана до завершения звонка]')
+        elif event['attempted']:
+            lines.append('Бот (попытка вывода): Одну минуту.')
+        else:
+            label = 'Бот' if event['drained'] else 'Бот (вывод не завершён)'
+            lines.append(f'{label}: {event["text"]}')
     return 'Диалог (автоматическое распознавание):\n' + (
         '\n'.join(lines) if lines else '[нет записанных реплик]'
     )
+
+
+def _dialogue(session: Path) -> str:
+    return _format_dialogue(_dialogue_events(session))
 
 
 def main() -> int:
@@ -140,7 +177,6 @@ def main() -> int:
     if not 1 <= args.sip_port <= 65535:
         parser.error('некорректный SIP порт')
 
-    process = None
     artifact_root = None
     old_handlers = {}
     def interrupt(_signum, _frame):
@@ -148,86 +184,34 @@ def main() -> int:
     try:
         for sig in (signal.SIGINT, signal.SIGTERM):
             old_handlers[sig] = signal.signal(sig, interrupt)
-        with ExitStack() as stack:
-            with args.config.open(encoding='utf-8') as stream:
-                config = yaml.safe_load(stream)
-            if not isinstance(config, dict):
-                raise ValueError('configuration must be a YAML mapping')
-            output = config.get('output', {})
-            if not isinstance(output, dict):
-                raise ValueError('output must be a YAML mapping')
-            output_value = output.get('directory', 'data/calls')
-            if not isinstance(output_value, str) or not output_value.strip():
-                raise ValueError('output.directory must be a non-empty path')
-            archive = Path(output_value) / 'call3'
-            archive.mkdir(parents=True, exist_ok=True, mode=0o700)
-            artifact_root = Path(tempfile.mkdtemp(prefix='call-', dir=archive)).resolve()
-            root = artifact_root
-            output['directory'] = str(root / 'calls')
-            config['output'] = output
-            config_path = root / 'config.yaml'
-            config_fd = os.open(config_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(config_fd, 'w', encoding='utf-8') as stream:
-                yaml.safe_dump(config, stream, allow_unicode=True)
-            settings = load_settings(config_path)
-            (settings.output_directory / '.trace-next-dialog').touch(mode=0o600, exist_ok=False)
-            request_fd = os.open(root / 'request.json', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(request_fd, 'w', encoding='utf-8') as stream:
-                json.dump({'number': args.number}, stream, ensure_ascii=False)
-            if settings.dialog_llm is None or settings.dialog_llm.interview is None:
-                raise ValueError('требуется scenario.dialog_llm.interview')
-            try:
-                address = ipaddress.ip_address(settings.sip_net_interface)
-            except ValueError as exc:
-                raise ValueError('требуется IPv4 sip.net_interface') from exc
-            if address.version != 4:
-                raise ValueError('требуется IPv4 sip.net_interface')
-            if not re.fullmatch(r'[A-Za-z0-9_.-]+', settings.sip_user):
-                raise ValueError('некорректный SIP user')
-            log_fd = os.open(root / 'service.log', os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
-            service_log = stack.enter_context(os.fdopen(log_fd, 'w+', encoding='utf-8'))
-            child_env = os.environ.copy()
-            child_env['LOGURU_LEVEL'] = 'WARNING'
-            read_fd, write_fd = os.pipe()
-            try:
-                try:
-                    process = subprocess.Popen(
-                        [sys.executable, '-m', 'sip_audio_service.fixed_port', '--config', str(config_path),
-                         '--port', str(args.sip_port), '--ready-fd', str(write_fd)],
-                        pass_fds=(write_fd,), start_new_session=True,
-                        stdout=service_log, stderr=service_log, env=child_env,
-                    )
-                    stack.callback(_stop_process, process)
-                finally:
-                    os.close(write_fd)
-                try:
-                    _wait_ready(process, read_fd)
-                except CallError as exc:
-                    service_log.seek(0)
-                    errors = [line.removeprefix('Fixed-port startup/runtime error: ').strip()
-                              for line in service_log
-                              if line.startswith('Fixed-port startup/runtime error: ')]
-                    if errors:
-                        raise CallError(f'{exc}: {errors[-1]}') from None
-                    raise
-            finally:
-                os.close(read_fd)
-            originate(args.number, credentials=args.credentials, sip_host=str(address), sip_port=args.sip_port,
-                      sip_user=settings.sip_user, report=lambda message: print(message, file=sys.stderr, flush=True))
-            session = wait_for_session(settings.output_directory, set(), timeout=settings.call_timeout_seconds + 30)
-            if session is None:
-                raise CallError('Результат вызова не появился за отведённое время')
-            message, error = _result(session)
-            if message:
-                print(message)
-            if error:
-                print(error, file=sys.stderr)
-            try:
-                print(_dialogue(session))
-            except ValueError as exc:
-                print(str(exc), file=sys.stderr)
-                return 1
-            return 1 if error else 0
+        from .recruiter_call import run_call
+        with args.config.open(encoding='utf-8') as stream:
+            config = yaml.safe_load(stream)
+        if not isinstance(config, dict):
+            raise ValueError('configuration must be a YAML mapping')
+        output = config.get('output', {})
+        if not isinstance(output, dict):
+            raise ValueError('output must be a YAML mapping')
+        output_value = output.get('directory', 'data/calls')
+        if not isinstance(output_value, str) or not output_value.strip():
+            raise ValueError('output.directory must be a non-empty path')
+        archive = Path(output_value) / 'call3'
+        archive.mkdir(parents=True, exist_ok=True, mode=0o700)
+        artifact_root = Path(tempfile.mkdtemp(prefix='call-', dir=archive)).resolve()
+        lock_fd = int(os.environ['SIP_CALL_LOCK_FD']) if 'SIP_CALL_LOCK_FD' in os.environ else None
+        result = run_call(config_path=args.config, credentials=args.credentials, sip_port=args.sip_port,
+                          artifact=artifact_root, phone=args.number, before_originate=lambda: None,
+                          lock_fd=lock_fd, existing_artifact=True,
+                          report=lambda message: print(message, file=sys.stderr, flush=True))
+        if result['message']:
+            print(result['message'])
+        if result['technical_error']:
+            print(result['technical_error'], file=sys.stderr)
+        if result['trace_error']:
+            print(result['trace_error'], file=sys.stderr)
+            return 1
+        print(_format_dialogue(result['dialogue']))
+        return 1 if result['technical_error'] else 0
     except OriginateRejected as exc:
         print(f'Вызов не состоялся: {exc}', file=sys.stderr)
     except OriginateUncertain:

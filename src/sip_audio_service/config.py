@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 import yaml
 
 from .dialog import DialogLLMSettings, InterviewSettings, InterviewSlot, ReminderSettings
+from .spoken_numbers import for_speech
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,21 +153,37 @@ def _dialog_settings(value: Any) -> DialogLLMSettings | None:
     if dialog.get("interview") is not None:
         name = "scenario.dialog_llm.interview"
         values = _mapping(dialog["interview"], name)
-        if set(values) != {"organization", "vacancy", "slot"}:
-            raise ValueError(f"{name} requires only organization, vacancy and slot")
+        if not {"organization", "vacancy", "slot"} <= set(values) or set(values) - {"organization", "vacancy", "slot", "greeting"}:
+            raise ValueError(f"{name} requires organization, vacancy and slot, with optional greeting")
         organization = _interview_text(values["organization"], f"{name}.organization")
         vacancy = _interview_text(values["vacancy"], f"{name}.vacancy")
+        greeting = values.get("greeting")
+        if greeting is not None:
+            try:
+                valid_greeting = (isinstance(greeting, str) and bool(greeting.strip())
+                                  and not any(unicodedata.category(char) == "Cc" for char in greeting)
+                                  and len(greeting.encode("utf-8")) <= 4096)
+            except UnicodeEncodeError:
+                valid_greeting = False
+            if not valid_greeting:
+                raise ValueError(f"{name}.greeting must be non-empty text without control characters, up to 4096 UTF-8 bytes")
+            greeting = greeting.strip()
         slot_name = f"{name}.slot"
         slot = _mapping(values["slot"], slot_name)
         if set(slot) != {"offer", "confirmation"}:
             raise ValueError(f"{slot_name} requires only offer and confirmation")
+        slot_values = [_interview_text(slot[field], f"{slot_name}.{field}")
+                       for field in ("offer", "confirmation")]
+        for field, text in zip(("offer", "confirmation"), slot_values):
+            try:
+                for_speech(text)
+            except ValueError as exc:
+                raise ValueError(f"{slot_name}.{field} must be a speakable phrase: {exc}") from None
         interview = InterviewSettings(
             organization, vacancy,
-            InterviewSlot(
-                _interview_text(slot["offer"], f"{slot_name}.offer"),
-                _interview_text(slot["confirmation"], f"{slot_name}.confirmation"),
-            ),
+            InterviewSlot(*slot_values),
             _bearer_key("TYPESAFE_API_KEY"),
+            greeting,
         )
     return DialogLLMSettings(f"{base_url.rstrip('/')}/chat/completions", model, key, effort, reminder, interview)
 

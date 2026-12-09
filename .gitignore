@@ -3,4 +3,5 @@ __pycache__/
 .pytest_cache/
 *.py[cod]
 data/calls/
+data/recruiter/
 data/tts-comparison/

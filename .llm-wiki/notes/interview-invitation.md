@@ -3,8 +3,8 @@ type: Note
 title: Согласование времени собеседования
 description: Управляемый звонок с одним предложенным сроком и сбором встречного предложения без бронирования.
 tags: [dialog, interview, outbound]
-sources: [raw/call3-interview-plan-2026-12-08.md, raw/call3-automatic-service-2026-12-08.md, raw/call3-repeat-feedback-2026-12-08.md, raw/recruiter-tts-cache-proposal-2026-12-08.md, raw/call3-ekaterina-voice-2026-12-08.md, raw/call3-ekaterina-rejected-2026-12-08.md, raw/call3-spoken-numbers-2026-12-08.md, raw/call3-choice-feedback-2026-12-08.md, raw/call3-jev-diagnostics-correction-2026-12-08.md, raw/call3-jev-choice-check-2026-12-08.md, raw/call3-natural-closing-2026-12-08.md, raw/call3-time-question-trace-2026-12-08.md, raw/call3-conversation-guidance-2026-12-08.md, raw/call3-time-question-jev-check-2026-12-08.md, raw/call3-availability-timeout-2026-12-08.md, raw/call3-jev-latency-retries-study-2026-12-08.md, raw/call3-jev-retry-decision-2026-12-08.md, raw/call3-dialogue-v6-2026-12-09.md, raw/call3-opt-out-result-2026-12-09.md, raw/call3-other-day-trace-2026-12-09.md, raw/call3-single-offer-decision-2026-12-09.md, raw/call3-jev-offer-threshold-2026-12-09.md, raw/call3-opening-and-early-turn-trace-2026-12-09.md, raw/call3-wait-for-first-speech-2026-12-09.md, raw/call3-whisper-crosscheck-2026-12-09.md, raw/call3-vad-stop-pause-2026-12-09.md, raw/call3-next-week-loop-2026-12-09.md, raw/call3-period-and-wait-fix-2026-12-09.md, raw/call3-stt-loop-2026-12-09.md, raw/call3-repeat-twice-2026-12-09.md, raw/call3-stt-feedback-no-2026-12-09.md, raw/call3-gigaam-context-study-2026-12-09.md, raw/call3-preroll-tuning-2026-12-09.md, raw/call3-preroll-vad-replay-2026-12-09.md, raw/call3-false-goodbye-2026-12-09.md, raw/call3-false-goodbye-pcm-study-2026-12-09.md, raw/call3-empty-stt-repeat-2026-12-09.md, raw/call3-empty-stt-audio-2026-12-09.md, raw/call3-preroll-boundary-fix-2026-12-09.md, raw/call3-six-hours-jev-loop-2026-12-09.md, raw/call3-five-hours-extraction-2026-12-09.md, raw/call3-hours-postfix-check-2026-12-09.md]
-timestamp: 2026-12-09T07:59:00Z
+sources: [raw/call3-interview-plan-2026-12-08.md, raw/call3-automatic-service-2026-12-08.md, raw/call3-repeat-feedback-2026-12-08.md, raw/recruiter-tts-cache-proposal-2026-12-08.md, raw/call3-ekaterina-voice-2026-12-08.md, raw/call3-ekaterina-rejected-2026-12-08.md, raw/call3-spoken-numbers-2026-12-08.md, raw/call3-choice-feedback-2026-12-08.md, raw/call3-jev-diagnostics-correction-2026-12-08.md, raw/call3-jev-choice-check-2026-12-08.md, raw/call3-natural-closing-2026-12-08.md, raw/call3-time-question-trace-2026-12-08.md, raw/call3-conversation-guidance-2026-12-08.md, raw/call3-time-question-jev-check-2026-12-08.md, raw/call3-availability-timeout-2026-12-08.md, raw/call3-jev-latency-retries-study-2026-12-08.md, raw/call3-jev-retry-decision-2026-12-08.md, raw/call3-dialogue-v6-2026-12-09.md, raw/call3-opt-out-result-2026-12-09.md, raw/call3-other-day-trace-2026-12-09.md, raw/call3-single-offer-decision-2026-12-09.md, raw/call3-jev-offer-threshold-2026-12-09.md, raw/call3-opening-and-early-turn-trace-2026-12-09.md, raw/call3-wait-for-first-speech-2026-12-09.md, raw/call3-whisper-crosscheck-2026-12-09.md, raw/call3-vad-stop-pause-2026-12-09.md, raw/call3-next-week-loop-2026-12-09.md, raw/call3-period-and-wait-fix-2026-12-09.md, raw/call3-stt-loop-2026-12-09.md, raw/call3-repeat-twice-2026-12-09.md, raw/call3-stt-feedback-no-2026-12-09.md, raw/call3-gigaam-context-study-2026-12-09.md, raw/call3-preroll-tuning-2026-12-09.md, raw/call3-preroll-vad-replay-2026-12-09.md, raw/call3-false-goodbye-2026-12-09.md, raw/call3-false-goodbye-pcm-study-2026-12-09.md, raw/call3-empty-stt-repeat-2026-12-09.md, raw/call3-empty-stt-audio-2026-12-09.md, raw/call3-preroll-boundary-fix-2026-12-09.md, raw/call3-six-hours-jev-loop-2026-12-09.md, raw/call3-five-hours-extraction-2026-12-09.md, raw/call3-hours-postfix-check-2026-12-09.md, raw/call3-wait-phrase-2026-12-09.md, raw/recruiter-mcp-decision-2026-12-09.md, raw/recruiter-mcp-deployment-2026-12-09.md, raw/recruiter-mcp-technical-date-2026-12-09.md]
+timestamp: 2026-12-09T09:49:58Z
 ---
 
 # Согласование времени собеседования
@@ -88,6 +88,14 @@ timestamp: 2026-12-09T07:59:00Z
 [Проверка после исправления](/raw/call3-hours-postfix-check-2026-12-09.md): реальный Jev принял 48 синтетических вариантов часов от 0 до 23, а реальная связка Jev и LLM — восемь вариантов часов 3–6; отрицания и альтернативы проверены отдельно. Автоматические тесты всех часов используют управляемые модели и не являются оценкой качества LLM. Телефонный звонок после изменения не проверялся.
 
 По [указанию пользователя](/raw/call3-wait-phrase-2026-12-09.md) текущая фраза ожидания call3 — «Одну минуту.», без «пожалуйста»; условия ожидания не изменены.
+
+По [согласованному плану MCP](/raw/recruiter-mcp-decision-2026-12-09.md) клиент передаёт организацию, вакансию и один произносимый срок, а сервис последовательно выполняет звонки без календаря и перезвона. Для MCP LLM дополнительно готовит приглашение до набора, Jev проверяет его с порогом 0,80; проверка снижает риск искажения, но не гарантирует точность. Ручной `call3` сохраняет прежнее правило использования LLM только для извлечения срока.
+
+Ключ идемпотентности защищает от повторной постановки; после фиксации `calling` неопределённый исход не вызывает повторный набор. Результаты и проверенный кеш хранятся по умолчанию 10 дней от создания. Клиент отвечает за актуальность относительной даты и факт отправки резюме. Согласованный обычный HTTP не шифрует токен и персональные данные; Jev и STT не являются безошибочными.
+
+По [проверке развёртывания](/raw/recruiter-mcp-deployment-2026-12-09.md) MCP запущен пользовательским systemd unit с автозапуском через linger и перезапуском. Локально подтверждены HTTP 401 без верного токена и получение списка инструментов авторизованным MCP-клиентом; телефонный вызов и доступность из других сетей этой проверкой не подтверждены.
+
+В [MCP-звонке](/raw/recruiter-mcp-technical-date-2026-12-09.md) «Да, удобно» распознано и принято как согласие на предложение, однако проверочный вопрос подставил исходную ISO-дату и преобразователь речи завершился ошибкой; итог остался `unconfirmed`. По требованию пользователя технические даты не должны звучать: неподдерживаемые форматы теперь отклоняются до постановки или перед выполнением старого задания, а технический результат извлечения встречного срока вызывает уточнение. Телефонная проверка после исправления не выполнена.
 
 ## Возможность: качественный TTS с кешем
 
@@ -293,3 +301,18 @@ timestamp: 2026-12-09T07:59:00Z
   kind: decision
   summary: По просьбе пользователя из текущей фразы ожидания call3 убрано «пожалуйста».
   source: raw/call3-wait-phrase-2026-12-09.md
+
+- time: 2026-12-09T09:12:14Z
+  kind: decision
+  summary: Для рекрутера согласованы HTTP MCP, последовательная очередь без повторного набора после неопределённого исхода, проверка приглашения Jev и ограниченное хранение.
+  source: raw/recruiter-mcp-decision-2026-12-09.md
+
+- time: 2026-12-09T09:23:18Z
+  kind: evidence
+  summary: Включён постоянный пользовательский systemd-сервис MCP и локально проверены bearer-авторизация и список инструментов.
+  source: raw/recruiter-mcp-deployment-2026-12-09.md
+
+- time: 2026-12-09T09:49:58Z
+  kind: evidence
+  summary: Трасса MCP-звонка выявила сбой проверочного вопроса из-за принятой ISO-даты; технические сроки отклоняются до набора и не подтверждаются при извлечении.
+  source: raw/recruiter-mcp-technical-date-2026-12-09.md

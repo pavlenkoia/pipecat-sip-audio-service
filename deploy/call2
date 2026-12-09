@@ -15,6 +15,11 @@ number=${1#+}
 case "$number" in
     ''|*[!0-9]*) echo 'Номер: цифры и необязательный ведущий +' >&2; exit 2 ;;
 esac
+exec 9>data/calls/.call.lock
+if ! flock -n 9; then
+    echo 'Уже ожидается или выполняется звонок; параллельный запуск запрещён.' >&2
+    exit 1
+fi
 marker=data/calls/.trace-next-dialog
 if ! (set -C; : > "$marker") 2>/dev/null; then
     echo 'Уже ожидается или выполняется звонок; параллельный запуск запрещён.' >&2

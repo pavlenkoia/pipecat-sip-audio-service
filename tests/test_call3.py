@@ -354,3 +354,74 @@ def test_corrupt_result_does_not_expose_temporary_path(tmp_path):
     (tmp_path / 'interview_result.json').write_text('{', encoding='utf-8')
     with pytest.raises(ValueError, match='повреждён'):
         call3._result(tmp_path)
+
+
+def test_structured_recruiter_call_marks_before_originate(setup_call, tmp_path, monkeypatch):
+    from sip_audio_service import recruiter_call
+
+    processes = []
+    def start(*args, **kwargs):
+        process = FakeProcess(*args, **kwargs)
+        processes.append(process)
+        return process
+    state = []
+    def fake_originate(number, **kwargs):
+        assert state == ['calling']
+        assert number == '+712345'
+        _save_result(processes[0].directory / 'session')
+    monkeypatch.setattr(recruiter_call.subprocess, 'Popen', start)
+    monkeypatch.setattr(call3, 'originate', fake_originate)
+    result = recruiter_call.run_call(
+        config_path=setup_call, credentials=tmp_path / 'ami.json', sip_port=53305,
+        artifact=tmp_path / 'private', phone='+712345', organization='Эковен',
+        vacancy='инженер', interview_time='в четверг', greeting='Приглашение?',
+        before_originate=lambda: state.append('calling'))
+    assert result['interview']['outcome'] == 'selected_slot'
+    assert result['dialogue'][0]['text'] == 'пятница'
+    assert processes[0].stopped
+    values = processes[0].config['scenario']['dialog_llm']['interview']
+    assert values['slot'] == {'offer': 'в четверг', 'confirmation': 'в четверг'}
+    assert values['greeting'] == 'Приглашение?'
+
+
+def test_fixed_port_children_stop_when_parent_is_killed(tmp_path):
+    import signal
+    import subprocess
+    import time
+    ready = tmp_path / 'ready'
+    stopped = tmp_path / 'stopped'
+    child_code = (
+        'import signal,sys,time; from pathlib import Path; '
+        'signal.signal(signal.SIGTERM, lambda *a: (Path(sys.argv[2]).touch(), sys.exit(0))); '
+        'Path(sys.argv[1]).touch(); time.sleep(30)'
+    )
+    parent_code = (
+        'import os,subprocess,sys,time; from pathlib import Path; '
+        'from sip_audio_service.fixed_port import _terminate_with_parent; '
+        'pid=os.getpid(); '
+        'p=subprocess.Popen([sys.executable,"-c",sys.argv[1],sys.argv[2],sys.argv[3]], '
+        'preexec_fn=lambda:_terminate_with_parent(pid,reset_signal=True),stdout=subprocess.DEVNULL); '
+        'print(p.pid,flush=True); time.sleep(30)'
+    )
+    parent = subprocess.Popen([sys.executable, '-c', parent_code, child_code, str(ready), str(stopped)],
+                              stdout=subprocess.PIPE, text=True)
+    child_pid = int(parent.stdout.readline())
+    try:
+        deadline = time.monotonic() + 10
+        while not ready.exists() and time.monotonic() < deadline:
+            time.sleep(.01)
+        assert ready.exists()
+        parent.kill()
+        parent.wait(timeout=5)
+        while not stopped.exists() and time.monotonic() < deadline:
+            time.sleep(.01)
+        assert stopped.exists()
+    finally:
+        if parent.poll() is None:
+            parent.kill()
+            parent.wait()
+        if not stopped.exists():
+            try:
+                os.kill(child_pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass

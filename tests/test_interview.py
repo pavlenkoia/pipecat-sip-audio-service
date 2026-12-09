@@ -761,3 +761,22 @@ def test_audio_discards_speech_started_during_confirmation(tmp_path, monkeypatch
             assert notice_at - classification_started >= 1.9
 
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize('extracted', [
+    {'period': None, 'day': '2026-12-10T10:00:00+05:00', 'time': 'в десять'},
+    {'period': '2026', 'day': '12', 'time': '10'},
+])
+def test_technical_counterproposal_is_not_spoken_or_confirmed(extracted):
+    async def exercise():
+        controller, model = make_interview()
+        await invited(controller)
+        async def extract(text, *, question):
+            return extracted
+        model.interview_time = extract
+        reply = await deliver(controller, 'в понедельник после трёх')
+        assert reply.text in ('В какой день вам удобно?', 'А когда вам было бы удобно?')
+        assert controller.state == 'collect_time'
+        assert controller.result['outcome'] == 'unconfirmed'
+        assert controller.result['proposed_time'] is None
+    asyncio.run(exercise())

@@ -34,6 +34,10 @@ scenario:
   #     slot:
   #       offer: в четверг в два
   #       confirmation: В четверг, семнадцатого декабря, в два часа дня
+  # recruiter-mcp uses these LLM and speech endpoints, but substitutes the
+  # organization, nominative vacancy and spoken time supplied by its client.
+  # Configure its HTTP address, database and retention with command-line flags;
+  # MCP_BEARER_TOKEN, DIALOG_LLM_API_KEY and TYPESAFE_API_KEY are required.
 
 output:
   directory: ./data/calls

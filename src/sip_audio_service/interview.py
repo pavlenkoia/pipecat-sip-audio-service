@@ -1,6 +1,7 @@
 """Bounded interview invitation dialogue, independent of audio delivery."""
 
 from .dialog import ChoiceSpec, Conversation, GuidedReply, InterviewSettings, Jev
+from .spoken_numbers import for_speech
 
 
 INTERVIEW_CHOICE = ChoiceSpec(
@@ -188,6 +189,13 @@ class Interview:
                 )
         if intent == 'proposed_time' and self.state in {'offer', 'confirm_slot', 'collect_time', 'confirm_proposal'}:
             extracted = await self.conversation.interview_time(text, question=self.last_question)
+            extracted = dict(extracted)
+            for key, value in extracted.items():
+                if isinstance(value, str):
+                    try:
+                        for_speech(value)
+                    except ValueError:
+                        extracted[key] = False
             period, day, time = (extracted[key] for key in ('period', 'day', 'time'))
             self.diagnostic.update(extracted_period=period, extracted_day=day, extracted_time=time)
             if period is not None:
@@ -199,6 +207,10 @@ class Interview:
             if time is not None:
                 self.time = time or None
             if self.day and self.time:
+                try:
+                    for_speech(self._proposal_text())
+                except ValueError:
+                    return self._collect_other_time()
                 return self._question(f'{self._proposal_text()}. Всё верно?', 'confirm_proposal')
             if self.state != 'collect_time' and period is None and day is None and time is None:
                 return self._collect_other_time()

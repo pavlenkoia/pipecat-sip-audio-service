@@ -7,6 +7,7 @@ import json
 import logging
 import math
 import os
+import tempfile
 import time
 import wave
 from pathlib import Path
@@ -143,14 +144,30 @@ def _take_dialog_trace(recording_path: Path) -> list[dict] | None:
     return []
 
 
-def _save_dialog_trace(recording_path: Path, turns: list[dict]) -> None:
+def _save_private_json(path: Path, data: dict) -> None:
+    temporary = None
     try:
-        fd = os.open(recording_path.with_name("dialog_trace.json"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        fd, temporary = tempfile.mkstemp(prefix=f'.{path.name}.', dir=path.parent)
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            json.dump({"turns": turns}, stream, ensure_ascii=False, indent=2)
+            json.dump(data, stream, ensure_ascii=False, indent=2)
             stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
     except OSError:
-        logger.exception("session_id=%s cannot save dialog trace", recording_path.parent.name)
+        logger.exception("session_id=%s cannot save private result", path.parent.name)
+    finally:
+        if temporary is not None:
+            try:
+                os.unlink(temporary)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                logger.exception("session_id=%s cannot remove temporary result", path.parent.name)
+
+
+def _save_dialog_trace(recording_path: Path, turns: list[dict]) -> None:
+    _save_private_json(recording_path.with_name("dialog_trace.json"), {"turns": turns})
 
 
 class _RecordEchoProcessor(FrameProcessor):
@@ -362,6 +379,15 @@ class RecordEcho:
         wait_announced = False
         loop = asyncio.get_running_loop()
 
+        def save_trace() -> None:
+            if trace is not None:
+                _save_dialog_trace(recording.path, trace)
+
+        def save_result() -> None:
+            if reminder is not None:
+                name = 'interview_result.json' if self.dialog_llm.interview is not None else 'reminder_result.json'
+                _save_private_json(recording.path.with_name(name), reminder.result)
+
         async def stop_response() -> None:
             nonlocal response
             if response is not None:
@@ -374,6 +400,7 @@ class RecordEcho:
                 await _flush_output(self.worker, self.worker_task)
                 if turn is not None:
                     turn['reply_interrupted'] = True
+                    save_trace()
 
         async with ClientSession(timeout=ClientTimeout(total=20)) as http:
 
@@ -397,6 +424,7 @@ class RecordEcho:
                 assert reminder is not None
                 if turn is not None:
                     turn['wait_announced'] = True
+                    save_trace()
                 await say(phrase)
 
             reminder_settings = self.dialog_llm.reminder
@@ -435,6 +463,7 @@ class RecordEcho:
                     notice_task = asyncio.create_task(announce_if_slow())
                 try:
                     decision = await reminder.reply(text) if reminder is not None else None
+                    save_result()
                     reply = decision.text if decision is not None else (
                         greeting if text is None else (
                             await conversation.reply(text) if text else
@@ -443,6 +472,7 @@ class RecordEcho:
                     )
                     if turn is not None:
                         turn['reply_text'] = reply
+                        save_trace()
                     if interview_settings is not None:
                         pcm = await _fetch_silero_prompt(silero_url, for_speech(reply))
                         if notice_task is not None:
@@ -457,6 +487,7 @@ class RecordEcho:
                         await say(reply)
                     if turn is not None:
                         turn['reply_drained'] = True
+                        save_trace()
                     return text, reply, decision
                 finally:
                     if notice_task is not None:
@@ -464,6 +495,7 @@ class RecordEcho:
                         await asyncio.gather(notice_task, return_exceptions=True)
                     if turn is not None and interview_settings is not None:
                         turn['interview'] = reminder.diagnostic
+                        save_trace()
 
             with recording:
                 self.processor.recording = recording
@@ -484,6 +516,7 @@ class RecordEcho:
                             if interview_settings is not None and opening:
                                 if trace is not None:
                                     trace.append({'event': 'opening_timeout'})
+                                    save_trace()
                                 stage('prompt', 'not_started')
                                 return
                             if interview_settings is not None and reminder.state == 'settled':
@@ -501,6 +534,7 @@ class RecordEcho:
                             if reminder is not None and response is not None:
                                 if trace is not None and interview_settings is not None:
                                     trace.append({'event': 'speech_ignored_during_response', 'kind': kind, 'data': data})
+                                    save_trace()
                                 protected_turn = True
                                 if kind == 'speech':
                                     speaking = True
@@ -512,6 +546,7 @@ class RecordEcho:
                             if protected_turn:
                                 if trace is not None and interview_settings is not None:
                                     trace.append({'event': 'speech_ignored_after_response', 'kind': kind, 'data': data})
+                                    save_trace()
                                 if kind != 'speech':
                                     protected_turn = False
                                     speaking = False
@@ -531,11 +566,13 @@ class RecordEcho:
                                             reply_interrupted=False)
                                 if trace is not None:
                                     trace.append(turn)
+                                    save_trace()
                             else:
                                 speaking = False
                                 text = data['text']
                                 turn.update(end_sample=data['end_sample'], listen_finished=True,
                                             recognized_text=text)
+                                save_trace()
                                 if interview_settings is not None and opening and not text.strip():
                                     deadline = interview_opening_deadline
                                 else:
@@ -547,6 +584,7 @@ class RecordEcho:
                             text, reply, decision = await response
                             if reminder is not None:
                                 reminder.delivered(decision)
+                                save_result()
                             elif text:
                                 conversation.commit_reply(reply)
                             response = None
@@ -575,13 +613,8 @@ class RecordEcho:
                     await recognition.close()
                     if turn is not None and turn['end_sample'] is None:
                         turn['end_sample'] = recording._written_samples
-                    if reminder is not None:
-                        result_path = recording.path.with_name(
-                            'interview_result.json' if interview_settings is not None else 'reminder_result.json'
-                        )
-                        fd = os.open(result_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-                        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
-                            json.dump(reminder.result, stream, ensure_ascii=False)
+                    save_trace()
+                    save_result()
 
     async def run(self, transport: SIPTransport, prompt_file: Path, recording_file: Path,
                   record_seconds: float, stages: dict[str, str], drain_output) -> None:

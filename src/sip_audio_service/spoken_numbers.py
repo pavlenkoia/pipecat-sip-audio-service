@@ -54,6 +54,9 @@ def for_speech(text: str) -> str:
     """Spell numbers for interview TTS; reject ambiguous numeric formats."""
     if re.search(r'\d\s*[./–—-]\s*\d|(?<!\d)-\s*\d', text):
         raise ValueError('ambiguous numeric format in interview speech')
+    if re.search(r'\b\d{4}\s*[, ]+\s*\d{1,2}\s*[, ]+\s*\d{1,2}\b|\b\d{1,2}:\d{2}:\d{2}\b|'
+                 r'\b\d{1,2}:\d{2}\s*(?:Z\b|[+-]\d{2}(?::?\d{2})?)', text, re.IGNORECASE):
+        raise ValueError('technical date or time format in interview speech')
 
     def replace(match: re.Match) -> str:
         token = match.group()
