@@ -47,9 +47,7 @@ def test_hangup_cancels_waiting_jev_and_wait_announcement(tmp_path, monkeypatch)
             await events.put(('speech', {'start_sample': 0}))
             await events.put(('final', {'end_sample': 160, 'text': text}))
 
-        settings = InterviewSettings('Компания', 'инженера', (
-            InterviewSlot('в четверг', 'В четверг'), InterviewSlot('в пятницу', 'В пятницу'),
-        ), 'key')
+        settings = InterviewSettings('Компания', 'инженера', InterviewSlot('в четверг', 'В четверг'), 'key')
         dialog = DialogLLMSettings('http://unused', 'model', 'key', interview=settings)
         echo = record_echo.RecordEcho(SimpleNamespace(input=FrameProcessor, output=FrameProcessor),
                                       'ws://unused', ('http://unused', settings.greeting), dialog)
@@ -134,9 +132,7 @@ def test_slow_jev_and_llm_share_one_wait_notice(tmp_path, monkeypatch):
             await events.put(('speech', {'start_sample': 0}))
             await events.put(('final', {'end_sample': 160, 'text': text}))
 
-        settings = InterviewSettings('Компания', 'инженера', (
-            InterviewSlot('в четверг', 'В четверг'), InterviewSlot('в пятницу', 'В пятницу'),
-        ), 'key')
+        settings = InterviewSettings('Компания', 'инженера', InterviewSlot('в четверг', 'В четверг'), 'key')
         dialog = DialogLLMSettings('http://unused', 'model', 'key', interview=settings)
         echo = record_echo.RecordEcho(SimpleNamespace(input=FrameProcessor, output=FrameProcessor),
                                       'ws://unused', ('http://unused', settings.greeting), dialog)

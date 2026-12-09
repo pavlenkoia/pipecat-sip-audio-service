@@ -152,28 +152,20 @@ def _dialog_settings(value: Any) -> DialogLLMSettings | None:
     if dialog.get("interview") is not None:
         name = "scenario.dialog_llm.interview"
         values = _mapping(dialog["interview"], name)
-        if set(values) != {"organization", "vacancy", "slots"}:
-            raise ValueError(f"{name} requires only organization, vacancy and slots")
+        if set(values) != {"organization", "vacancy", "slot"}:
+            raise ValueError(f"{name} requires only organization, vacancy and slot")
         organization = _interview_text(values["organization"], f"{name}.organization")
         vacancy = _interview_text(values["vacancy"], f"{name}.vacancy")
-        slots = values["slots"]
-        if not isinstance(slots, list) or len(slots) != 2:
-            raise ValueError(f"{name}.slots must contain exactly two slots")
-        parsed_slots = []
-        for index, slot in enumerate(slots):
-            slot_name = f"{name}.slots[{index}]"
-            slot = _mapping(slot, slot_name)
-            if set(slot) != {"offer", "confirmation"}:
-                raise ValueError(f"{slot_name} requires only offer and confirmation")
-            parsed_slots.append(InterviewSlot(
+        slot_name = f"{name}.slot"
+        slot = _mapping(values["slot"], slot_name)
+        if set(slot) != {"offer", "confirmation"}:
+            raise ValueError(f"{slot_name} requires only offer and confirmation")
+        interview = InterviewSettings(
+            organization, vacancy,
+            InterviewSlot(
                 _interview_text(slot["offer"], f"{slot_name}.offer"),
                 _interview_text(slot["confirmation"], f"{slot_name}.confirmation"),
-            ))
-        if (parsed_slots[0].offer.casefold() == parsed_slots[1].offer.casefold()
-                or parsed_slots[0].confirmation.casefold() == parsed_slots[1].confirmation.casefold()):
-            raise ValueError(f"{name}.slots must have distinct offers and confirmations")
-        interview = InterviewSettings(
-            organization, vacancy, (parsed_slots[0], parsed_slots[1]),
+            ),
             _bearer_key("TYPESAFE_API_KEY"),
         )
     return DialogLLMSettings(f"{base_url.rstrip('/')}/chat/completions", model, key, effort, reminder, interview)

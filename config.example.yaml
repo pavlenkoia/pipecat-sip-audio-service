@@ -31,11 +31,9 @@ scenario:
   #   interview:
   #     organization: Пример
   #     vacancy: инженера
-  #     slots:
-  #       - offer: в четверг в два
-  #         confirmation: В четверг, семнадцатого декабря, в два часа дня
-  #       - offer: в пятницу в три
-  #         confirmation: В пятницу, восемнадцатого декабря, в три часа дня
+  #     slot:
+  #       offer: в четверг в два
+  #       confirmation: В четверг, семнадцатого декабря, в два часа дня
 
 output:
   directory: ./data/calls

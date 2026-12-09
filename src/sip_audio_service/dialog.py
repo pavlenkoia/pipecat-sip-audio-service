@@ -182,15 +182,18 @@ class InterviewSlot:
 class InterviewSettings:
     organization: str
     vacancy: str
-    slots: tuple[InterviewSlot, InterviewSlot]
+    slot: InterviewSlot
     jev_api_key: str = field(repr=False)
 
     @property
+    def offer_question(self) -> str:
+        return f'Вам удобно прийти {self.slot.offer}?'
+
+    @property
     def greeting(self) -> str:
-        first, second = self.slots
         return (f'Здравствуйте! Вы отправляли резюме в компанию «{self.organization}» '
                 f'на вакансию {self.vacancy}. Хотим пригласить вас на собеседование. '
-                f'Вам удобно {first.offer} или {second.offer}?')
+                f'{self.offer_question}')
 
 
 @dataclass(frozen=True, slots=True)

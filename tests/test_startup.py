@@ -164,10 +164,7 @@ def _interview_config(tmp_path, monkeypatch):
                 "interview": {
                     "organization": " Компания ",
                     "vacancy": " инженера ",
-                    "slots": [
-                        {"offer": " в четверг ", "confirmation": " В четверг в два "},
-                        {"offer": " в пятницу ", "confirmation": " В пятницу в три "},
-                    ],
+                    "slot": {"offer": " в четверг ", "confirmation": " В четверг в два "},
                 },
             },
         },
@@ -180,19 +177,17 @@ def test_interview_config_generates_greeting_without_wav(tmp_path, monkeypatch):
     settings = load_settings(_config(tmp_path, yaml.safe_dump(config, allow_unicode=True)))
     interview = settings.dialog_llm.interview
     assert (interview.organization, interview.vacancy) == ("Компания", "инженера")
-    assert [(slot.offer, slot.confirmation) for slot in interview.slots] == [
-        ("в четверг", "В четверг в два"), ("в пятницу", "В пятницу в три")
-    ]
+    assert (interview.slot.offer, interview.slot.confirmation) == ("в четверг", "В четверг в два")
     assert settings.silero_prompt == (
         "http://127.0.0.1/tts",
         "Здравствуйте! Вы отправляли резюме в компанию «Компания» на вакансию инженера. "
-        "Хотим пригласить вас на собеседование. Вам удобно в четверг или в пятницу?",
+        "Хотим пригласить вас на собеседование. Вам удобно прийти в четверг?",
     )
     assert "choice-key" not in repr(interview)
 
 
 @pytest.mark.parametrize("case", [
-    "one_slot", "duplicate_offer", "duplicate_confirmation", "extra_interview",
+    "missing_slot", "legacy_slots", "list_slot", "extra_interview",
     "extra_slot", "empty", "control", "too_long", "reminder", "prompt",
     "missing_gigaam", "missing_silero", "missing_choice_key", "missing_dialog_key",
 ])
@@ -201,21 +196,21 @@ def test_rejects_invalid_interview_config(tmp_path, monkeypatch, case):
     scenario = config["scenario"]
     dialog = scenario["dialog_llm"]
     interview = dialog["interview"]
-    slots = interview["slots"]
-    if case == "one_slot":
-        slots.pop()
-    elif case == "duplicate_offer":
-        slots[1]["offer"] = " В ЧЕТВЕРГ "
-    elif case == "duplicate_confirmation":
-        slots[1]["confirmation"] = " В ЧЕТВЕРГ В ДВА "
+    slot = interview["slot"]
+    if case == "missing_slot":
+        del interview["slot"]
+    elif case == "legacy_slots":
+        interview["slots"] = [interview.pop("slot"), {"offer": "в пятницу", "confirmation": "В пятницу"}]
+    elif case == "list_slot":
+        interview["slot"] = [slot]
     elif case == "extra_interview":
         interview["extra"] = "value"
     elif case == "extra_slot":
-        slots[0]["extra"] = "value"
+        slot["extra"] = "value"
     elif case == "empty":
         interview["vacancy"] = "  "
     elif case == "control":
-        slots[0]["offer"] = "четверг\nдва"
+        slot["offer"] = "четверг\nдва"
     elif case == "too_long":
         interview["organization"] = "я" * 129
     elif case == "reminder":

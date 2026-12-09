@@ -21,8 +21,7 @@ def setup_call(tmp_path, monkeypatch):
                      'silero_url': 'http://127.0.0.1:1234/synthesize',
                      'dialog_llm': {'base_url': 'https://example.test/v1', 'model': 'test',
                                     'interview': {'organization': 'Компания', 'vacancy': 'инженера',
-                                                  'slots': [{'offer': 'в четверг', 'confirmation': 'В четверг'},
-                                                            {'offer': 'в пятницу', 'confirmation': 'В пятницу'}]}}},
+                                                  'slot': {'offer': 'в четверг', 'confirmation': 'В четверг'}}}},
         'output': {'directory': str(tmp_path / 'original')},
     }
     config.write_text(yaml.safe_dump(data, allow_unicode=True), encoding='utf-8')
