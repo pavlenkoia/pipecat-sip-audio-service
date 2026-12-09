@@ -17,7 +17,7 @@ dependencies = [
 
 [project.scripts]
 call3 = "sip_audio_service.call3:main"
-recruiter-mcp = "sip_audio_service.recruiter_mcp:main"
+sip-audio-mcp = "sip_audio_service.sip_audio_mcp:main"
 
 [dependency-groups]
 dev = ["pytest>=8,<10"]

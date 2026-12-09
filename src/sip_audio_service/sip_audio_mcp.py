@@ -1,4 +1,4 @@
-"""Bearer-protected Streamable HTTP recruiter service."""
+"""Bearer-protected Streamable HTTP SIP audio service."""
 
 from __future__ import annotations
 
@@ -34,14 +34,12 @@ def _schema(properties, required=()):
 
 _STRING = {'type': 'string'}
 _TOOLS = [
-    Tool(name='create_call', description='Поставить в очередь звонок с приглашением на собеседование.', input_schema=_schema(
+    Tool(name='create_interview_call', description='Поставить в очередь звонок с приглашением на собеседование.', input_schema=_schema(
         {**{key: _STRING for key in ('idempotency_key', 'phone', 'organization', 'vacancy')},
-         'scenario': {'type': 'string', 'enum': ['interview'],
-                      'description': 'Сценарий приглашения на собеседование: interview.'},
          'interview_time': {'type': 'string',
                             'description': 'Одна произносимая фраза без часового пояса и слов о местном времени, '
                                            'не ISO 8601: «в четверг, десятого декабря, в десять часов утра».'}},
-        ('idempotency_key', 'scenario', 'phone', 'organization', 'vacancy', 'interview_time'))),
+        ('idempotency_key', 'phone', 'organization', 'vacancy', 'interview_time'))),
     Tool(name='cancel_call', description='Отменить ожидающий звонок.', input_schema=_schema({'id': _STRING}, ('id',))),
     Tool(name='get_calls', description='Получить задания по идентификаторам.', input_schema=_schema(
         {'ids': {'type': 'array', 'items': _STRING}}, ('ids',))),
@@ -187,8 +185,8 @@ def create_app(queue, worker, token, singleton):
         try:
             tool = _TOOL_MAP[params.name]
             validate(args, tool.input_schema)
-            if params.name == 'create_call':
-                result = queue.create(**args)
+            if params.name == 'create_interview_call':
+                result = queue.create(scenario='interview', **args)
                 worker.wake.set()
             elif params.name == 'cancel_call':
                 result = queue.cancel(args['id'])
@@ -202,7 +200,7 @@ def create_app(queue, worker, token, singleton):
             message = str(exc) if isinstance(exc, ValueError) else 'invalid tool arguments'
             return CallToolResult(content=[TextContent(type='text', text=message)], is_error=True)
 
-    server = Server('recruiter', on_list_tools=list_tools, on_call_tool=call_tool)
+    server = Server('sip-audio', on_list_tools=list_tools, on_call_tool=call_tool)
     app = server.streamable_http_app(host='0.0.0.0')
     original_lifespan = app.router.lifespan_context
 
@@ -231,7 +229,7 @@ def create_app(queue, worker, token, singleton):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Recruiter MCP over Streamable HTTP')
+    parser = argparse.ArgumentParser(description='SIP audio MCP over Streamable HTTP')
     parser.add_argument('--config', type=Path, default=Path.home() / '.config/sip-audio-service/config.interview.yaml')
     parser.add_argument('--credentials', type=Path, default=Path.home() / '.config/sip-audio-service/ami.json')
     parser.add_argument('--database', type=Path, default=Path('data/recruiter/queue.sqlite3'))

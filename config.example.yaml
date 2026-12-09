@@ -34,8 +34,9 @@ scenario:
   #     slot:
   #       offer: в четверг в два
   #       confirmation: В четверг, семнадцатого декабря, в два часа дня
-  # recruiter-mcp uses these LLM and speech endpoints, but substitutes the
+  # sip-audio-mcp uses these LLM and speech endpoints, but substitutes the
   # organization, nominative vacancy and spoken time supplied by its client.
+  # create_interview_call has no scenario input; the internal type is interview.
   # Configure its HTTP address, database and retention with command-line flags;
   # MCP_BEARER_TOKEN, DIALOG_LLM_API_KEY and TYPESAFE_API_KEY are required.
 

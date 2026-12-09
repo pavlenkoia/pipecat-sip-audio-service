@@ -135,18 +135,18 @@ def test_worker_is_sequential_and_queued_cancel_is_not_called(tmp_path, monkeypa
     import asyncio
     import threading
     from types import SimpleNamespace
-    from sip_audio_service import recruiter_mcp
+    from sip_audio_service import sip_audio_mcp
 
     async def run():
         q = Queue(tmp_path / 'queue.db')
         one, two, three = [create(q, key) for key in ('one', 'two', 'three')]
-        worker = recruiter_mcp.Worker(q, tmp_path / 'config', tmp_path / 'ami', 53305,
+        worker = sip_audio_mcp.Worker(q, tmp_path / 'config', tmp_path / 'ami', 53305,
                                      tmp_path / 'artifacts', tmp_path / 'lock', 10)
-        monkeypatch.setattr(recruiter_mcp, 'load_settings', lambda _: SimpleNamespace(
+        monkeypatch.setattr(sip_audio_mcp, 'load_settings', lambda _: SimpleNamespace(
             dialog_llm=SimpleNamespace(interview=SimpleNamespace(jev_api_key='key'))))
         async def prepare(*args):
             return 'invite'
-        monkeypatch.setattr(recruiter_mcp, 'prepare_invitation', prepare)
+        monkeypatch.setattr(sip_audio_mcp, 'prepare_invitation', prepare)
         entered = threading.Event()
         release = threading.Event()
         called = []
@@ -179,7 +179,7 @@ def test_worker_is_sequential_and_queued_cancel_is_not_called(tmp_path, monkeypa
 
 def test_worker_recovery_retains_partial_decision_and_dialogue(tmp_path):
     import json
-    from sip_audio_service.recruiter_mcp import Worker
+    from sip_audio_service.sip_audio_mcp import Worker
 
     q = Queue(tmp_path / 'queue.db')
     first = create(q, 'one')
@@ -209,7 +209,7 @@ def test_trace_survives_killed_child_and_recovery(tmp_path):
     import signal
     import subprocess
     import sys
-    from sip_audio_service.recruiter_mcp import Worker
+    from sip_audio_service.sip_audio_mcp import Worker
 
     q = Queue(tmp_path / 'queue.db')
     job = create(q, 'one')
@@ -234,7 +234,7 @@ def test_trace_survives_killed_child_and_recovery(tmp_path):
 
 
 def test_recovery_salvages_valid_prefix_of_corrupt_trace(tmp_path):
-    from sip_audio_service.recruiter_mcp import _partial
+    from sip_audio_service.sip_audio_mcp import _partial
     root = tmp_path / 'root'
     session = root / 'attempt' / 'calls' / 'session'
     session.mkdir(parents=True)
@@ -247,22 +247,22 @@ def test_recovery_salvages_valid_prefix_of_corrupt_trace(tmp_path):
 def test_worker_never_redials_failed_job(tmp_path, monkeypatch, failure):
     import asyncio
     from types import SimpleNamespace
-    from sip_audio_service import recruiter_mcp
+    from sip_audio_service import sip_audio_mcp
     from sip_audio_service.outbound import OriginateUncertain
     from sip_audio_service.recruiter_invitation import InvitationError
 
     async def run():
         q = Queue(tmp_path / 'queue.db')
         job = create(q, 'one')
-        worker = recruiter_mcp.Worker(q, tmp_path / 'config', tmp_path / 'ami', 53305,
+        worker = sip_audio_mcp.Worker(q, tmp_path / 'config', tmp_path / 'ami', 53305,
                                      tmp_path / 'artifacts', tmp_path / 'lock', 10)
-        monkeypatch.setattr(recruiter_mcp, 'load_settings', lambda _: SimpleNamespace(
+        monkeypatch.setattr(sip_audio_mcp, 'load_settings', lambda _: SimpleNamespace(
             dialog_llm=SimpleNamespace(interview=SimpleNamespace(jev_api_key='key'))))
         async def prepare(*args):
             if failure == 'invitation':
                 raise InvitationError('invitation_mismatch', 'mismatch')
             return 'invite'
-        monkeypatch.setattr(recruiter_mcp, 'prepare_invitation', prepare)
+        monkeypatch.setattr(sip_audio_mcp, 'prepare_invitation', prepare)
         attempted = []
         def call(active, greeting, root):
             attempted.append(active['id'])
@@ -281,7 +281,7 @@ def test_worker_never_redials_failed_job(tmp_path, monkeypatch, failure):
 def test_legacy_queued_iso_time_fails_before_preparation_or_call(tmp_path, monkeypatch):
     import asyncio
     import json
-    from sip_audio_service import recruiter_mcp
+    from sip_audio_service import sip_audio_mcp
 
     async def run():
         q = Queue(tmp_path / 'queue.db')
@@ -291,8 +291,8 @@ def test_legacy_queued_iso_time_fails_before_preparation_or_call(tmp_path, monke
             request = json.loads(row['request'])
             request['interview_time'] = '2026-12-10T10:00:00+05:00'
             db.execute('UPDATE calls SET request=? WHERE id=?', (json.dumps(request), job['id']))
-        monkeypatch.setattr(recruiter_mcp, 'load_settings', lambda _: pytest.fail('must not prepare'))
-        worker = recruiter_mcp.Worker(q, tmp_path / 'config', tmp_path / 'ami', 53305,
+        monkeypatch.setattr(sip_audio_mcp, 'load_settings', lambda _: pytest.fail('must not prepare'))
+        worker = sip_audio_mcp.Worker(q, tmp_path / 'config', tmp_path / 'ami', 53305,
                                      tmp_path / 'artifacts', tmp_path / 'lock', 10)
         worker.call = lambda *args: pytest.fail('must not call')
         await worker.execute(q.claim())

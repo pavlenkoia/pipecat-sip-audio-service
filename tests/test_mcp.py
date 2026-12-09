@@ -82,25 +82,26 @@ def test_real_http_mcp_auth_and_idempotency(tmp_path, monkeypatch):
     import uvicorn
     from mcp import Client
     from mcp.client.streamable_http import streamable_http_client
-    from sip_audio_service import recruiter_mcp
+    from sip_audio_service import sip_audio_mcp
 
     @contextmanager
     def fake_lock(path, *, wait=False):
         yield 1
-    monkeypatch.setattr(recruiter_mcp, 'call_lock', fake_lock)
+    monkeypatch.setattr(sip_audio_mcp, 'call_lock', fake_lock)
 
     async def run():
         queue = Queue(tmp_path / 'queue.db')
-        worker = recruiter_mcp.Worker(queue, tmp_path / 'config', tmp_path / 'ami', 53305,
+        worker = sip_audio_mcp.Worker(queue, tmp_path / 'config', tmp_path / 'ami', 53305,
                                       tmp_path / 'artifacts', tmp_path / 'sip.lock', 10)
-        monkeypatch.setattr(recruiter_mcp, 'load_settings', lambda _: SimpleNamespace(
+        monkeypatch.setattr(sip_audio_mcp, 'load_settings', lambda _: SimpleNamespace(
             dialog_llm=SimpleNamespace(interview=SimpleNamespace(jev_api_key='key'))))
         async def prepare(*args):
             return 'invite'
-        monkeypatch.setattr(recruiter_mcp, 'prepare_invitation', prepare)
+        monkeypatch.setattr(sip_audio_mcp, 'prepare_invitation', prepare)
         entered, release = threading.Event(), threading.Event()
         calls = []
         def fake_call(job, greeting, root):
+            assert job['scenario'] == 'interview'
             queue.calling(job['id'], root)
             calls.append(job['id'])
             entered.set()
@@ -108,7 +109,7 @@ def test_real_http_mcp_auth_and_idempotency(tmp_path, monkeypatch):
             return {'interview': {'outcome': 'unconfirmed'}, 'technical_error': None,
                     'technical': {'status': 'completed'}, 'dialogue': []}
         worker.call = fake_call
-        app = recruiter_mcp.create_app(queue, worker, 'secret', tmp_path / 'single.lock')
+        app = sip_audio_mcp.create_app(queue, worker, 'secret', tmp_path / 'single.lock')
         sock = socket.socket()
         sock.bind(('127.0.0.1', 0))
         sock.listen()
@@ -128,26 +129,35 @@ def test_real_http_mcp_auth_and_idempotency(tmp_path, monkeypatch):
                 transport = streamable_http_client(url, http_client=http)
                 async with Client(transport) as client:
                     tools = await client.list_tools()
-                    create_tool = next(tool for tool in tools.tools if tool.name == 'create_call')
-                    assert create_tool.input_schema['properties']['scenario']['enum'] == ['interview']
+                    names = {tool.name for tool in tools.tools}
+                    assert 'create_interview_call' in names
+                    assert 'create_call' not in names
+                    create_tool = next(tool for tool in tools.tools if tool.name == 'create_interview_call')
+                    assert 'scenario' not in create_tool.input_schema['properties']
+                    assert 'scenario' not in create_tool.input_schema['required']
+                    assert create_tool.input_schema['additionalProperties'] is False
                     assert 'не ISO 8601' in create_tool.input_schema['properties']['interview_time']['description']
-                    args = {'idempotency_key': 'request', 'scenario': 'interview', 'phone': '+712345',
+                    args = {'idempotency_key': 'request', 'phone': '+712345',
                             'organization': 'Эковен', 'vacancy': 'инженер',
                             'interview_time': 'в четверг, десятого декабря, в два часа дня'}
-                    invalid = await client.call_tool('create_call', {
+                    invalid = await client.call_tool('create_interview_call', {
                         **args, 'idempotency_key': 'invalid-time',
                         'interview_time': '2026-12-10T10:00:00+05:00'})
                     assert invalid.is_error and 'произносимой фразой' in invalid.content[0].text
-                    first = await client.call_tool('create_call', args)
-                    again = await client.call_tool('create_call', args)
+                    legacy = queue.create(args['idempotency_key'], 'interview', args['phone'],
+                                          args['organization'], args['vacancy'], args['interview_time'])
+                    first = await client.call_tool('create_interview_call', args)
+                    again = await client.call_tool('create_interview_call', args)
+                    assert first.structured_content['id'] == legacy['id']
                     assert first.structured_content['id'] == again.structured_content['id']
                     assert await asyncio.to_thread(entered.wait, 5)
                     assert calls == [first.structured_content['id']]
-                    conflict = await client.call_tool('create_call', {**args, 'phone': '+712346'})
+                    conflict = await client.call_tool('create_interview_call', {**args, 'phone': '+712346'})
                     assert conflict.is_error and 'idempotency_conflict' in conflict.content[0].text
-                    extra = await client.call_tool('create_call', {**args, 'extra': 'x'})
-                    assert extra.is_error
-                    queued = await client.call_tool('create_call', {**args, 'idempotency_key': 'second'})
+                    for extra_field in ({'extra': 'x'}, {'scenario': 'interview'}):
+                        extra = await client.call_tool('create_interview_call', {**args, **extra_field})
+                        assert extra.is_error
+                    queued = await client.call_tool('create_interview_call', {**args, 'idempotency_key': 'second'})
                     cancelled = await client.call_tool('cancel_call', {'id': queued.structured_content['id']})
                     assert cancelled.structured_content['status'] == 'cancelled'
                     feed = await client.call_tool('list_finished', {})

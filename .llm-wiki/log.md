@@ -1,5 +1,7 @@
 # Log
 
+- 2026-12-09T10:41:16Z — согласован общий sip-audio MCP и инструмент create_interview_call без scenario; исторические источники сохранены (`raw/sip-audio-mcp-contract-2026-12-09.md`).
+
 - 2026-12-09T10:33:31Z — уточнён запрет слов о местном времени в MCP-звонках (`raw/recruiter-mcp-no-local-wording-2026-12-09.md`).
 
 - 2026-12-09T10:30:36Z — по отзыву пользователя запрещено произносить часовой пояс в MCP-звонках (`raw/recruiter-mcp-local-time-2026-12-09.md`).
