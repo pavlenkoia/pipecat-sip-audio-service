@@ -3,8 +3,8 @@ type: Note
 title: Согласование времени собеседования
 description: Управляемый звонок с двумя вариантами и сбором встречного предложения без бронирования.
 tags: [dialog, interview, outbound]
-sources: [raw/call3-interview-plan-2026-12-08.md, raw/call3-automatic-service-2026-12-08.md, raw/call3-repeat-feedback-2026-12-08.md, raw/recruiter-tts-cache-proposal-2026-12-08.md, raw/call3-ekaterina-voice-2026-12-08.md, raw/call3-ekaterina-rejected-2026-12-08.md, raw/call3-spoken-numbers-2026-12-08.md, raw/call3-choice-feedback-2026-12-08.md, raw/call3-jev-diagnostics-correction-2026-12-08.md, raw/call3-jev-choice-check-2026-12-08.md, raw/call3-natural-closing-2026-12-08.md, raw/call3-time-question-trace-2026-12-08.md, raw/call3-conversation-guidance-2026-12-08.md, raw/call3-time-question-jev-check-2026-12-08.md, raw/call3-availability-timeout-2026-12-08.md, raw/call3-jev-latency-retries-study-2026-12-08.md, raw/call3-jev-retry-decision-2026-12-08.md, raw/call3-dialogue-v6-2026-12-09.md, raw/call3-opt-out-result-2026-12-09.md]
-timestamp: 2026-12-09T05:35:40Z
+sources: [raw/call3-interview-plan-2026-12-08.md, raw/call3-automatic-service-2026-12-08.md, raw/call3-repeat-feedback-2026-12-08.md, raw/recruiter-tts-cache-proposal-2026-12-08.md, raw/call3-ekaterina-voice-2026-12-08.md, raw/call3-ekaterina-rejected-2026-12-08.md, raw/call3-spoken-numbers-2026-12-08.md, raw/call3-choice-feedback-2026-12-08.md, raw/call3-jev-diagnostics-correction-2026-12-08.md, raw/call3-jev-choice-check-2026-12-08.md, raw/call3-natural-closing-2026-12-08.md, raw/call3-time-question-trace-2026-12-08.md, raw/call3-conversation-guidance-2026-12-08.md, raw/call3-time-question-jev-check-2026-12-08.md, raw/call3-availability-timeout-2026-12-08.md, raw/call3-jev-latency-retries-study-2026-12-08.md, raw/call3-jev-retry-decision-2026-12-08.md, raw/call3-dialogue-v6-2026-12-09.md, raw/call3-opt-out-result-2026-12-09.md, raw/call3-other-day-trace-2026-12-09.md]
+timestamp: 2026-12-09T05:58:13Z
 ---
 
 # Согласование времени собеседования
@@ -40,6 +40,8 @@ timestamp: 2026-12-09T05:35:40Z
 По [согласованному сценарию v6](/raw/call3-dialogue-v6-2026-12-09.md) приветствие сразу предлагает оба слота — отдельная проверка удобства разговора удалена, но добровольное «сейчас неудобно» завершает вызов. При встречном предложении точный понятый срок звучит в проверочном вопросе, а итоговая реплика обещает согласование и обратный звонок, не выдавая предложение за бронь. Автоматической передачи рекрутеру и перезвона нет. Короткий завершающий ход позволяет принять благодарность, не открывая переговоры заново.
 
 По [уточнению пользователя](/raw/call3-opt-out-result-2026-12-09.md), просьба больше не звонить отличается от завершения текущего разговора, но остаётся только исходом `do_not_call` текущей сессии. Она отображается оператору; `call3` не ведёт список запретов и не блокирует повторный ручной набор. Это отменяет буквальное прочтение исходного текста v6.
+
+По [трассе звонка v6](/raw/call3-other-day-trace-2026-12-09.md), Jev распознал «Другой день» как `proposed_time`, но LLM вернула два `null`: конкретный срок не назван. `Interview.reply` остался в `offer` и повторил вопрос о двух исходных вариантах вместо уточнения другого дня. Причина этого повтора установлена в контроллере, а не в STT или классификаторе.
 
 ## Возможность: качественный TTS с кешем
 
@@ -145,3 +147,8 @@ timestamp: 2026-12-09T05:35:40Z
   kind: reversal
   summary: Пользователь уточнил, что просьба больше не звонить фиксируется только как результат; блокировка повторного ручного вызова удалена.
   source: raw/call3-opt-out-result-2026-12-09.md
+
+- time: 2026-12-09T05:58:13Z
+  kind: evidence
+  summary: По телефонной трассе подтверждён повтор выбора после распознанного встречного предложения без конкретного дня и времени.
+  source: raw/call3-other-day-trace-2026-12-09.md
