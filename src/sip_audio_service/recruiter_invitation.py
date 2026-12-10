@@ -28,6 +28,8 @@ INVITATION_CHOICE = ChoiceSpec(
         'mismatch': 'Есть искажение, противоречие, лишний факт или отсутствует требуемая часть.',
     },
     decisive=frozenset({'matches', 'mismatch'}),
+    timeout_seconds=2.0,
+    max_attempts=3,
 )
 
 

@@ -53,6 +53,58 @@ def test_invitation_verified_and_cached(tmp_path, monkeypatch, verdict, probabil
     asyncio.run(run())
 
 
+@pytest.mark.parametrize('failures', [2, 3])
+def test_invitation_retries_timeouts_before_dial(tmp_path, monkeypatch, failures):
+    async def run():
+        attempts = []
+
+        async def llm(request):
+            return web.json_response({'choices': [{'message': {'content': 'Приходите в четверг?'}}]})
+
+        async def jev(request):
+            return web.json_response({'answers': {'intent': {'type': 'choice', 'choice': 'matches',
+                                      'probabilities': {'matches': .9}}}})
+
+        class TimedOut:
+            async def __aenter__(self):
+                raise TimeoutError
+
+            async def __aexit__(self, *args):
+                pass
+
+        class Http:
+            def __init__(self, session):
+                self.session = session
+
+            def post(self, url, **kwargs):
+                if url == dialog._JEV_ENDPOINT:
+                    attempts.append(kwargs['timeout'].total)
+                    if len(attempts) <= failures:
+                        return TimedOut()
+                return self.session.post(url, **kwargs)
+
+        app = web.Application()
+        app.router.add_post('/llm', llm)
+        app.router.add_post('/jev', jev)
+        async with TestServer(app) as server, ClientSession() as session:
+            monkeypatch.setattr(dialog, '_JEV_ENDPOINT', str(server.make_url('/jev')))
+            monkeypatch.setattr(dialog, '_JEV_RETRY_BACKOFF', (0, 0))
+            settings = DialogLLMSettings(str(server.make_url('/llm')), 'model', 'secret')
+            queue = Queue(tmp_path / 'queue.db')
+            async def prepare():
+                return await prepare_invitation(queue, settings, 'key', Http(session),
+                                                'Компания', 'инженер', 'в четверг')
+            if failures == 3:
+                with pytest.raises(InvitationError) as exc:
+                    await prepare()
+                assert exc.value.code == 'invitation_unverified'
+            else:
+                assert await prepare() == 'Приходите в четверг?'
+                assert await prepare() == 'Приходите в четверг?'
+            assert attempts == [2.0, 2.0, 2.0]
+    asyncio.run(run())
+
+
 def test_prepared_greeting_is_used_for_opening(monkeypatch):
     from sip_audio_service.config import _dialog_settings
     from sip_audio_service.interview import Interview
