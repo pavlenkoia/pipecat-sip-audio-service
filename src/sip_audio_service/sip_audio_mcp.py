@@ -233,6 +233,17 @@ class Bearer:
         await self.app(scope, receive, send)
 
 
+def _public_calls(result):
+    for call in result['calls']:
+        if 'dialogue' in call:
+            call['dialogue'] = [
+                {'speaker': event['speaker'], 'text': event['text']}
+                for event in call['dialogue']
+                if isinstance(event.get('text'), str) and event['text'].strip()
+            ]
+    return result
+
+
 def create_app(queue, worker, token, singleton):
     async def list_tools(ctx, params):
         return ListToolsResult(tools=_TOOLS)
@@ -252,9 +263,9 @@ def create_app(queue, worker, token, singleton):
             elif params.name == 'cancel_call':
                 result = queue.cancel(args['id'])
             elif params.name == 'get_calls':
-                result = queue.get(args['ids'])
+                result = _public_calls(queue.get(args['ids']))
             else:
-                result = queue.finished(**args)
+                result = _public_calls(queue.finished(**args))
             return CallToolResult(content=[TextContent(type='text', text=json.dumps(result, ensure_ascii=False))],
                                   structured_content=result)
         except (ValueError, ValidationError, KeyError) as exc:

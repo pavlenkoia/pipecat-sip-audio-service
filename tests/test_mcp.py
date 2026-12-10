@@ -126,6 +126,29 @@ def test_prepared_greeting_is_used_for_opening(monkeypatch):
     asyncio.run(run())
 
 
+def test_public_call_dialogue_omits_internal_flags_for_stored_results(tmp_path):
+    from sip_audio_service.sip_audio_mcp import _public_calls
+
+    queue = Queue(tmp_path / 'queue.db')
+    time = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+    call = queue.create('key', 'interview', '+712345', 'Компания', 'инженер', time, 'улица Мира, дом 1')
+    queue.claim()
+    queue.finish(call['id'], 'completed', outcome='selected_slot', slot=time, dialogue=[
+        {'speaker': 'caller', 'text': 'Да, удобно. Можете продублировать смской?', 'recognized': True},
+        {'speaker': 'bot', 'text': 'Договорились', 'attempted': False, 'drained': True},
+        {'speaker': 'caller', 'text': None, 'recognized': False},
+    ])
+    expected = [
+        {'speaker': 'caller', 'text': 'Да, удобно. Можете продублировать смской?'},
+        {'speaker': 'bot', 'text': 'Договорились'},
+    ]
+    for result in (queue.get([call['id']]), queue.finished()):
+        public = _public_calls(result)['calls'][0]
+        assert public['outcome'] == 'selected_slot'
+        assert public['slot'] == time
+        assert public['dialogue'] == expected
+
+
 def test_real_http_mcp_auth_and_idempotency(tmp_path, monkeypatch):
     import socket
     import threading
@@ -144,6 +167,14 @@ def test_real_http_mcp_auth_and_idempotency(tmp_path, monkeypatch):
 
     async def run():
         queue = Queue(tmp_path / 'queue.db')
+        past_time = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+        saved = queue.create('saved', 'interview', '+712345', 'Компания', 'инженер',
+                             past_time, 'улица Мира, дом 1')
+        queue.claim()
+        queue.finish(saved['id'], 'completed', outcome='selected_slot', slot=past_time, dialogue=[
+            {'speaker': 'caller', 'text': 'Да, удобно', 'recognized': True},
+            {'speaker': 'bot', 'text': 'Договорились', 'attempted': False, 'drained': True},
+        ])
         worker = sip_audio_mcp.Worker(queue, tmp_path / 'config', tmp_path / 'ami', 53305,
                                       tmp_path / 'artifacts', tmp_path / 'sip.lock', 10)
         monkeypatch.setattr(sip_audio_mcp, 'load_settings', lambda _: SimpleNamespace(
@@ -215,7 +246,12 @@ def test_real_http_mcp_auth_and_idempotency(tmp_path, monkeypatch):
                     cancelled = await client.call_tool('cancel_call', {'id': queued.structured_content['id']})
                     assert cancelled.structured_content['status'] == 'cancelled'
                     feed = await client.call_tool('list_finished', {})
-                    assert feed.structured_content['calls'][0]['status'] == 'cancelled'
+                    assert feed.structured_content['calls'][-1]['status'] == 'cancelled'
+                    expected = [{'speaker': 'caller', 'text': 'Да, удобно'},
+                                {'speaker': 'bot', 'text': 'Договорились'}]
+                    assert feed.structured_content['calls'][0]['dialogue'] == expected
+                    fetched = await client.call_tool('get_calls', {'ids': [saved['id']]})
+                    assert fetched.structured_content['calls'][0]['dialogue'] == expected
         finally:
             release.set()
             server.should_exit = True
