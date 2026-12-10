@@ -1,5 +1,7 @@
 # Log
 
+- 2026-12-10T06:13:03Z — [дашборд звонков](/notes/interview-invitation.md) отделён от MCP и не меняет срок хранения (`raw/calls-dashboard-decision-2026-12-10.md`).
+
 - 2026-12-10T05:35:44Z — [проверка MCP-приглашения](/notes/interview-invitation.md) повторяет временные сбои Jev до трёх попыток по две секунды (`raw/mcp-invitation-jev-retries-2026-12-10.md`).
 
 - 2026-12-09T14:14:53Z — подготовка аудио приветствия до исходящего вызова после отзыва абонента (`raw/call3-prepared-opening-2026-12-09.md`).

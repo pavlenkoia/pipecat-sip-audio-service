@@ -18,6 +18,7 @@ dependencies = [
 [project.scripts]
 call3 = "sip_audio_service.call3:main"
 sip-audio-mcp = "sip_audio_service.sip_audio_mcp:main"
+sip-audio-dashboard = "sip_audio_service.dashboard:main"
 
 [dependency-groups]
 dev = ["pytest>=8,<10"]
