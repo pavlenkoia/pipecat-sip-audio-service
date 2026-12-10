@@ -49,7 +49,7 @@ async def prepare_invitation(queue: Queue, settings: DialogLLMSettings, jev_key:
     values = {
         'organization': _interview_text(organization, 'organization'),
         'vacancy': _interview_text(vacancy, 'vacancy'),
-        'interview_time': _interview_text(interview_time, 'interview_time'),
+        'interview_time': _interview_text(interview_time, 'interview_time', max_bytes=1024),
     }
     key = json.dumps({'scenario': 'interview', **values, 'model': settings.model,
                       'prompt_version': PROMPT_VERSION, 'criterion_version': CRITERION_VERSION},

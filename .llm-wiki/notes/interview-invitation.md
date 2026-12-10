@@ -4,7 +4,7 @@ title: Согласование времени собеседования
 description: Управляемый звонок с одним предложенным сроком и сбором встречного предложения без бронирования.
 tags: [dialog, interview, outbound]
 sources: [raw/call3-interview-plan-2026-12-08.md, raw/call3-automatic-service-2026-12-08.md, raw/call3-repeat-feedback-2026-12-08.md, raw/recruiter-tts-cache-proposal-2026-12-08.md, raw/call3-ekaterina-voice-2026-12-08.md, raw/call3-ekaterina-rejected-2026-12-08.md, raw/call3-spoken-numbers-2026-12-08.md, raw/call3-choice-feedback-2026-12-08.md, raw/call3-jev-diagnostics-correction-2026-12-08.md, raw/call3-jev-choice-check-2026-12-08.md, raw/call3-natural-closing-2026-12-08.md, raw/call3-time-question-trace-2026-12-08.md, raw/call3-conversation-guidance-2026-12-08.md, raw/call3-time-question-jev-check-2026-12-08.md, raw/call3-availability-timeout-2026-12-08.md, raw/call3-jev-latency-retries-study-2026-12-08.md, raw/call3-jev-retry-decision-2026-12-08.md, raw/call3-dialogue-v6-2026-12-09.md, raw/call3-opt-out-result-2026-12-09.md, raw/call3-other-day-trace-2026-12-09.md, raw/call3-single-offer-decision-2026-12-09.md, raw/call3-jev-offer-threshold-2026-12-09.md, raw/call3-opening-and-early-turn-trace-2026-12-09.md, raw/call3-wait-for-first-speech-2026-12-09.md, raw/call3-whisper-crosscheck-2026-12-09.md, raw/call3-vad-stop-pause-2026-12-09.md, raw/call3-next-week-loop-2026-12-09.md, raw/call3-period-and-wait-fix-2026-12-09.md, raw/call3-stt-loop-2026-12-09.md, raw/call3-repeat-twice-2026-12-09.md, raw/call3-stt-feedback-no-2026-12-09.md, raw/call3-gigaam-context-study-2026-12-09.md, raw/call3-preroll-tuning-2026-12-09.md, raw/call3-preroll-vad-replay-2026-12-09.md, raw/call3-false-goodbye-2026-12-09.md, raw/call3-false-goodbye-pcm-study-2026-12-09.md, raw/call3-empty-stt-repeat-2026-12-09.md, raw/call3-empty-stt-audio-2026-12-09.md, raw/call3-preroll-boundary-fix-2026-12-09.md, raw/call3-six-hours-jev-loop-2026-12-09.md, raw/call3-five-hours-extraction-2026-12-09.md, raw/call3-hours-postfix-check-2026-12-09.md, raw/call3-wait-phrase-2026-12-09.md, raw/recruiter-mcp-decision-2026-12-09.md, raw/recruiter-mcp-deployment-2026-12-09.md, raw/recruiter-mcp-technical-date-2026-12-09.md, raw/recruiter-mcp-local-time-2026-12-09.md, raw/recruiter-mcp-no-local-wording-2026-12-09.md, raw/sip-audio-mcp-contract-2026-12-09.md, raw/sip-audio-mcp-machine-time-2026-12-09.md, raw/call3-direct-offer-consent-2026-12-09.md, raw/call3-prepared-opening-2026-12-09.md, raw/mcp-invitation-jev-retries-2026-12-10.md, raw/calls-dashboard-live-update-2026-12-10.md]
-timestamp: 2026-12-10T11:48:04Z
+timestamp: 2026-12-10T11:54:55Z
 ---
 
 # Согласование времени собеседования
@@ -114,6 +114,8 @@ timestamp: 2026-12-10T11:48:04Z
 По [расследованию отказа MCP](/raw/mcp-invitation-unverified-diagnostics-2026-12-10.md), `invitation_unverified` скрывает низкую уверенность и ошибки Jev; неподтверждённое приглашение и `last_diagnostic` не сохраняются, поэтому точную причину прошедшего отказа восстановить нельзя. Предыдущие два отказа совпали по времени с тайм-аутами; для нового в журнале нет предупреждений Jev, что само по себе не доказывает ответ.
 
 По [указанию пользователя](/raw/mcp-invitation-diagnostics-decision-2026-12-10.md) для новых отказов проверки Jev сохраняются текст приглашения и доступная диагностика в приватном каталоге задания со сроком хранения задания; прежние данные восстановить нельзя. Проверка соответствия и запрет неподтверждённого набора остаются.
+
+По [исправлению длинного MCP-срока](/raw/mcp-long-spoken-time-2026-12-10.md) речевая дата с секундами и микросекундами больше не отклоняется прежним лимитом 256 байт при подготовке и проверке конфигурации с готовым приветствием; обычные поля и ручной сценарий сохраняют прежний предел. Качество озвучивания микросекунд не оценено.
 
 По [согласованному решению](/raw/calls-dashboard-decision-2026-12-10.md) отдельный read-only дашборд читает очередь и показывает сохранённые результаты и входное аудио без изменения MCP, worker и срока хранения. Отдельный процесс изолирует просмотр от выполнения звонков; общий пароль и годовые независимые сессии упрощают доступ, но обычный HTTP не защищает пароль и персональные данные в сети.
 
@@ -432,4 +434,9 @@ timestamp: 2026-12-10T11:48:04Z
   kind: decision
   summary: При отказе проверки приглашения сохраняются приватные текст и диагностика Jev без ослабления запрета набора.
   source: raw/mcp-invitation-diagnostics-decision-2026-12-10.md
+
+- time: 2026-12-10T11:54:55Z
+  kind: evidence
+  summary: Исправлено применение лимита ручного текста к длинному речевому сроку, полученному из ISO-даты MCP.
+  source: raw/mcp-long-spoken-time-2026-12-10.md
 

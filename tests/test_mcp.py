@@ -344,8 +344,10 @@ def test_worker_saves_failed_invitation_diagnostic(tmp_path, monkeypatch, respon
                                            interview=SimpleNamespace(jev_api_key='key'))))
             queue = Queue(tmp_path / 'queue.db')
             created = queue.create('key', 'interview', '+712345', 'Компания', 'инженер',
-                                   (datetime.now(timezone.utc) + timedelta(days=2)).replace(hour=10, minute=0, second=0, microsecond=0).isoformat(),
+                                   (datetime.now(timezone.utc) + timedelta(days=365)).replace(hour=23, minute=59, second=59, microsecond=999999).isoformat(),
                                    'улица Мира, дом 1')
+            assert len(queue.claim()['spoken_interview_time'].encode('utf-8')) > 256
+            queue.recover_preparing()
             worker = sip_audio_mcp.Worker(queue, tmp_path / 'config', tmp_path / 'ami', 53305,
                                           tmp_path / 'artifacts', tmp_path / 'lock', 10)
             worker.call = lambda *args: pytest.fail('звонок не должен начинаться')

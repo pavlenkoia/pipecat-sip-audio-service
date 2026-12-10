@@ -102,16 +102,16 @@ def _bearer_key(name: str) -> str:
     return key
 
 
-def _interview_text(value: Any, name: str) -> str:
+def _interview_text(value: Any, name: str, *, max_bytes: int = 256) -> str:
     if not isinstance(value, str) or any(unicodedata.category(char) == "Cc" for char in value):
-        raise ValueError(f"{name} must be non-empty text without control characters, up to 256 UTF-8 bytes")
+        raise ValueError(f"{name} must be non-empty text without control characters, up to {max_bytes} UTF-8 bytes")
     text = value.strip()
     try:
-        valid = bool(text) and len(text.encode("utf-8")) <= 256
+        valid = bool(text) and len(text.encode("utf-8")) <= max_bytes
     except UnicodeEncodeError:
         valid = False
     if not valid:
-        raise ValueError(f"{name} must be non-empty text without control characters, up to 256 UTF-8 bytes")
+        raise ValueError(f"{name} must be non-empty text without control characters, up to {max_bytes} UTF-8 bytes")
     return text
 
 
@@ -176,7 +176,8 @@ def _dialog_settings(value: Any) -> DialogLLMSettings | None:
         slot = _mapping(values["slot"], slot_name)
         if set(slot) != {"offer", "confirmation"}:
             raise ValueError(f"{slot_name} requires only offer and confirmation")
-        slot_values = [_interview_text(slot[field], f"{slot_name}.{field}")
+        slot_values = [_interview_text(slot[field], f"{slot_name}.{field}",
+                                       max_bytes=1024 if greeting is not None else 256)
                        for field in ("offer", "confirmation")]
         for field, text in zip(("offer", "confirmation"), slot_values):
             try:

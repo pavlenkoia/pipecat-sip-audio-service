@@ -194,6 +194,23 @@ def test_interview_rejects_technical_date_before_startup(tmp_path, monkeypatch, 
         load_settings(_config(tmp_path, yaml.safe_dump(config, allow_unicode=True)))
 
 
+def test_prepared_interview_accepts_long_generated_time(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+    from sip_audio_service.interview_datetime import spoken_interview_datetime
+
+    config = _interview_config(tmp_path, monkeypatch)
+    interview = config['scenario']['dialog_llm']['interview']
+    spoken = spoken_interview_datetime(datetime(2026, 12, 11, 23, 59, 59, 999999, tzinfo=timezone.utc))
+    assert len(spoken.encode('utf-8')) > 256
+    interview['slot'] = {'offer': spoken, 'confirmation': spoken}
+    interview['greeting'] = 'Приглашение'
+    settings = load_settings(_config(tmp_path, yaml.safe_dump(config, allow_unicode=True)))
+    assert settings.dialog_llm.interview.slot.offer == spoken
+    del interview['greeting']
+    with pytest.raises(ValueError, match='256 UTF-8 bytes'):
+        load_settings(_config(tmp_path, yaml.safe_dump(config, allow_unicode=True)))
+
+
 @pytest.mark.parametrize("case", [
     "missing_slot", "legacy_slots", "list_slot", "extra_interview",
     "extra_slot", "empty", "control", "too_long", "reminder", "prompt",
