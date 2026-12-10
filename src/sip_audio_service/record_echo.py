@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 import asyncio
 import json
 import logging
@@ -28,6 +29,7 @@ from pipecat.transports.sip.transport import SIPTransport
 from pipecat.utils.asyncio.task_manager import TaskManager
 from pipecat.workers.base_worker import WorkerParams
 
+from .conversation_recording import ConversationRecording, OutputRecordingProcessor
 from .dialog import Conversation, DialogLLMSettings, Jev, REMINDER_CHOICE
 from .gigaam import GigaAMStream
 from .interview import INTERVIEW_CHOICE, Interview
@@ -176,6 +178,7 @@ class _RecordEchoProcessor(FrameProcessor):
     def __init__(self) -> None:
         super().__init__()
         self.recording: _WavRecording | None = None
+        self.conversation: ConversationRecording | None = None
         self.transcriptions: tuple[_Transcriber, ...] = ()
         self.output_ready = asyncio.Event()
 
@@ -184,6 +187,8 @@ class _RecordEchoProcessor(FrameProcessor):
         if direction == FrameDirection.DOWNSTREAM and isinstance(frame, InputAudioRawFrame):
             if self.recording is not None:
                 pcm = self.recording.write_frame(frame)
+                if pcm is not None and self.conversation is not None:
+                    self.conversation.write(pcm, 0, self.conversation.clock() - len(pcm) / (_SAMPLE_RATE * 2))
                 if pcm is not None:
                     for transcription in self.transcriptions:
                         transcription.send(pcm)
@@ -324,16 +329,18 @@ class RecordEcho:
         silero_prompt: tuple[str, str] | None = None,
         dialog_llm: DialogLLMSettings | None = None,
         xiaozhi_credentials: Path | None = None,
+        audio_info: Callable = lambda: None,
     ) -> None:
         self.gigaam_url = gigaam_url
         self.silero_prompt = silero_prompt
         self.dialog_llm = dialog_llm
         self.xiaozhi_credentials = xiaozhi_credentials
         self.processor = _RecordEchoProcessor()
+        self.output_recording = OutputRecordingProcessor(audio_info)
         manager = TaskManager()
         self.manager = manager
         self.worker = PipelineWorker(
-            Pipeline([transport.input(), self.processor, transport.output()]),
+            Pipeline([transport.input(), self.processor, transport.output(), self.output_recording]),
             task_manager=manager, enable_rtvi=False, enable_turn_tracking=False,
             idle_timeout_secs=None, check_dangling_tasks=False,
             params=PipelineParams(audio_in_sample_rate=_SAMPLE_RATE, audio_out_sample_rate=_SAMPLE_RATE),
@@ -399,6 +406,8 @@ class RecordEcho:
                 if salutation is not None:
                     await salutation
                 await self.worker.queue_frame(InterruptionFrame())
+                if self.output_recording.recording is not None:
+                    self.output_recording.recording.truncate_future()
                 await _flush_output(self.worker, self.worker_task)
                 if turn is not None:
                     turn['reply_interrupted'] = True
@@ -503,7 +512,12 @@ class RecordEcho:
                         turn['interview'] = reminder.diagnostic
                         save_trace()
 
-            with recording:
+            with recording, ExitStack() as stack:
+                if interview_settings is not None:
+                    conversation_recording = stack.enter_context(
+                        ConversationRecording(recording.path.with_name('conversation.wav')))
+                    self.processor.conversation = conversation_recording
+                    self.output_recording.recording = conversation_recording
                 self.processor.recording = recording
                 self.processor.transcriptions = (recognition,)
                 if not opening:
@@ -607,6 +621,10 @@ class RecordEcho:
                             deadline = loop.time() + wait
                 finally:
                     self.processor.recording = None
+                    self.processor.conversation = None
+                    if self.output_recording.recording is not None:
+                        self.output_recording.recording.truncate_future()
+                    self.output_recording.recording = None
                     self.processor.transcriptions = ()
                     event.cancel()
                     if response is not None:

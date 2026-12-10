@@ -56,7 +56,15 @@ def test_dashboard(tmp_path):
             with wave.open(str(wav), 'wb') as output:
                 output.setparams ( (1, 2, 8000, 0, 'NONE', 'not compressed') )
                 output.writeframes(b'\0\0' * 100)
-            assert (await client.get(url)).status == 200
+            assert (await client.get(url)).headers['X-Audio-Kind'] == 'input'
+            conversation = session / 'conversation.wav'
+            with wave.open(str(conversation), 'wb') as output:
+                output.setparams((2, 2, 8000, 0, 'NONE', 'not compressed'))
+                output.writeframes(b'\1\0\2\0' * 100)
+            response = await client.get(url)
+            assert response.headers['X-Audio-Kind'] == 'conversation'
+            assert await response.read() == conversation.read_bytes()
+            conversation.unlink()
             response = await client.get(url, headers={'Range': 'bytes=0-9'})
             assert response.status == 206 and len(await response.read()) == 10
             extra = session.parent / 'another'

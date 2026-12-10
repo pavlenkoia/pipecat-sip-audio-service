@@ -144,7 +144,13 @@ async def audio(request):
                     and not p.parent.is_symlink() and not p.parent.parent.is_symlink()]
         if len(sessions) != 1:
             raise ValueError
-        wav = sessions[0] / 'input.wav'
+        wav = sessions[0] / 'conversation.wav'
+        try:
+            wav.lstat()
+            kind = 'conversation'
+        except FileNotFoundError:
+            wav = sessions[0] / 'input.wav'
+            kind = 'input'
         if not stat.S_ISREG(wav.lstat().st_mode):
             raise ValueError
         with wave.open(str(wav), 'rb') as stream:
@@ -157,7 +163,7 @@ async def audio(request):
                 if len(stream.readframes(count)) != count * frame_size:
                     raise ValueError
                 frames -= count
-        return web.FileResponse(wav)
+        return web.FileResponse(wav, headers={'X-Audio-Kind': kind})
     except (OSError, ValueError, wave.Error, EOFError):
         raise web.HTTPNotFound(text='Запись недоступна') from None
 
