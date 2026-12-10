@@ -24,6 +24,7 @@ from .spoken_numbers import for_speech
 def run_call(*, config_path: Path, credentials: Path, sip_port: int, artifact: Path,
              phone: str, before_originate: Callable[[], None], organization: str | None = None,
              vacancy: str | None = None, interview_time: str | None = None, greeting: str | None = None,
+             interview_location: str | None = None,
              lock_fd: int | None = None, existing_artifact: bool = False,
              report: Callable[[str], None] = lambda _: None) -> dict:
     """Run one isolated call. The caller owns the shared SIP lock and artifact directory.
@@ -41,7 +42,7 @@ def run_call(*, config_path: Path, credentials: Path, sip_port: int, artifact: P
         dialog = scenario['dialog_llm']
         dialog['interview'] = {'organization': organization, 'vacancy': vacancy,
                                'slot': {'offer': interview_time, 'confirmation': interview_time},
-                               'greeting': greeting}
+                               'greeting': greeting, 'interview_location': interview_location}
     config.setdefault('output', {})['directory'] = str(artifact / 'calls')
     artifact.mkdir(parents=True, exist_ok=existing_artifact, mode=0o700)
     request_fd = os.open(artifact / 'request.json', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)

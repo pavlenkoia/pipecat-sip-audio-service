@@ -30,7 +30,7 @@ from .interview_datetime import parse_interview_datetime
 from .outbound import OriginateUncertain
 from .recruiter_call import run_call
 from .recruiter_invitation import InvitationError, prepare_invitation
-from .recruiter_queue import Queue, validate_interview_time
+from .recruiter_queue import Queue, validate_interview_location, validate_interview_time
 from .sms_store import SmsStore
 
 
@@ -44,11 +44,11 @@ _TOOLS = [
          input_schema=_schema({key: _STRING for key in ('phone', 'text', 'idempotency_key')},
                               ('phone', 'text', 'idempotency_key'))),
     Tool(name='create_interview_call', description='Поставить в очередь звонок с приглашением на собеседование.', input_schema=_schema(
-        {**{key: _STRING for key in ('idempotency_key', 'phone', 'organization', 'vacancy')},
+        {**{key: _STRING for key in ('idempotency_key', 'phone', 'organization', 'vacancy', 'interview_location')},
          'interview_time': {'type': 'string',
                             'description': 'Дата и время в будущем в формате ISO 8601 с обязательным смещением, '
                                            'например 2026-12-11T14:00:00+05:00.'}},
-        ('idempotency_key', 'phone', 'organization', 'vacancy', 'interview_time'))),
+        ('idempotency_key', 'phone', 'organization', 'vacancy', 'interview_time', 'interview_location'))),
     Tool(name='cancel_call', description='Отменить ожидающий звонок.', input_schema=_schema({'id': _STRING}, ('id',))),
     Tool(name='get_calls', description='Получить задания по идентификаторам.', input_schema=_schema(
         {'ids': {'type': 'array', 'items': _STRING}}, ('ids',))),
@@ -135,7 +135,7 @@ class Worker:
                             artifact=root / uuid.uuid4().hex, phone=job['phone'],
                             organization=job['organization'], vacancy=job['vacancy'],
                             interview_time=job['interview_time'], greeting=greeting, lock_fd=fd,
-                            before_originate=before_originate)
+                            interview_location=job['interview_location'], before_originate=before_originate)
 
     @staticmethod
     def _check_deadline(deadline):
@@ -145,6 +145,10 @@ class Worker:
     async def execute(self, job):
         root = self.artifacts / job['id']
         try:
+            try:
+                validate_interview_location(job.get('interview_location'))
+            except ValueError as exc:
+                raise InvitationError('invalid_interview_location', str(exc)) from None
             self.queue.set_artifact(job['id'], root)
             root.mkdir(mode=0o700, parents=True, exist_ok=True)
             try:

@@ -25,13 +25,15 @@ INTERVIEW_CHOICE = ChoiceSpec(
         'yes': 'Однозначно соглашается с предложенным или проверяемым сроком без условий; может утвердительно его повторить. Только явное согласие на уже названный срок; ответ с новым днём или временем на открытый вопрос относится к proposed_time.',
         'no': 'Предложенный или проверяемый срок не подходит (например, «Нет, неудобно» или «Мне так неудобно» в ответ на вопрос о времени). Не просьба закончить звонок или назначить конкретный другой срок.',
         'proposed_time': 'Просит перенести собеседование или предлагает поправку, например «Другой день» или «А можно в понедельник?». Не просто спрашивает, какой срок предлагается. В collect_time ответ на вопрос «во сколько?» или «в какой день?»: «6 часов», «в шесть», «в пятницу», в том числе без предлогов.',
-        'time_question': 'Спрашивает, когда, во сколько или на какой день назначено или предлагается собеседование; не выбирает время и не предлагает новый срок.',
+        'time_question': 'Спрашивает только когда, во сколько или на какой день собеседование, не спрашивая место; не предлагает новый срок.',
+        'location_question': 'Спрашивает только место или адрес собеседования, например «Куда?» или «Где собеседование?».',
+        'location_time_question': 'Одновременно спрашивает место или адрес и время или день собеседования, например «Где и во сколько?».',
         'repeat_question': 'Просит повторить или переформулировать предыдущий вопрос, потому что сам не расслышал или не понял.',
         'unclear_speech': 'Распознанные слова бессвязны, обрывочны или не позволяют понять смысл самой реплики; не применять к понятному вопросу, благодарности, сомнению или просьбе повторить.',
         'thanks': 'Благодарит без явного выбора варианта, отказа или просьбы завершить разговор.',
         'conditions': 'Спрашивает о работе, оплате, графике или других условиях вакансии.',
         'bot_identity': 'Спрашивает, робот ли это или говорит ли с голосовым помощником.',
-        'other_question': 'Задаёт понятный вопрос вне времени собеседования, условий вакансии и личности бота.',
+        'other_question': 'Задаёт понятный вопрос вне места и времени собеседования, условий вакансии и личности бота.',
         'not_interested': 'Прямо отказывается от собеседования, не просто выражает раздражение и не просит закончить разговор.',
         'busy': 'Явно неудобно разговаривать сейчас, а не прийти в предложенный день или час.',
         'wrong_number': 'Ошиблись номером, ответил другой человек или собеседник говорит, что не отправлял резюме.',
@@ -131,6 +133,25 @@ class Interview:
             return self._question(self.settings.greeting, 'offer')
         if text is not None and not text.strip() and self._pending is None:
             return self._ask_to_repeat()
+        if intent in {'location_question', 'location_time_question'}:
+            if self.state != 'settled' and self._pending is not None:
+                return self._guide()
+            if self.settings.interview_location is None:
+                return (GuidedReply(_OTHER_QUESTION, terminal=True) if self.state == 'settled'
+                        else self._guide(_OTHER_QUESTION + ' '))
+            intro = await self.conversation.interview_location_intro(text)
+            answer = f'{intro}{self.settings.interview_location}. '
+            if intent == 'location_time_question':
+                if self.state == 'settled':
+                    when = self.result['slot'] or self.result['proposed_time']
+                    answer += f'Время: {when}. '
+                elif self.state == 'confirm_proposal':
+                    answer += f'Предложенное вами время: {self._proposal_text()}. '
+                elif self.state == 'collect_time' and any((self.period, self.day, self.time)):
+                    answer += f'Вы назвали: {self._proposal_text()}. '
+                else:
+                    answer += f'Мы предлагали {self.settings.slot.offer}. '
+            return GuidedReply(answer.strip(), terminal=True) if self.state == 'settled' else self._guide(answer)
         if self.state == 'settled':
             if intent in {'time_question', 'repeat_question'}:
                 text = self.result['slot'] or self.result['proposed_time']
@@ -165,10 +186,13 @@ class Interview:
         if self.state == 'offer' and intent == 'yes':
             slot = self.settings.slot.confirmation
             self.result.update(outcome='selected_slot', slot=slot, proposed_time=None)
-            return GuidedReply(
-                f'Отлично, договорились: {slot[0].lower()}{slot[1:]}. Спасибо и хорошего дня!',
-                next_state='settled',
-            )
+            if self.settings.interview_location is not None:
+                closing = (f'Отлично, договорились! Я вас записала. Дата и время собеседования: '
+                           f'{slot}. Адрес: {self.settings.interview_location}. '
+                           'Более подробную информацию я отправлю вам СМС-сообщением. Спасибо, до свидания!')
+            else:
+                closing = f'Отлично, договорились: {slot[0].lower()}{slot[1:]}. Спасибо и хорошего дня!'
+            return GuidedReply(closing, next_state='settled')
         if intent == 'no' and self.state in {'offer', 'confirm_proposal'}:
             return self._collect_other_time()
         if self.state == 'confirm_proposal':

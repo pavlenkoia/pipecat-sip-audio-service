@@ -17,7 +17,7 @@ from pathlib import Path
 
 from .config import _interview_text
 from .interview_datetime import parse_interview_datetime, spoken_interview_datetime
-from .spoken_numbers import for_speech
+from .spoken_numbers import address_for_speech, for_speech
 from .timezone_text import has_timezone
 
 
@@ -32,6 +32,12 @@ def validate_interview_time(value):
                          '«в четверг, десятого декабря, в десять часов утра»; '
                          'ISO 8601 и неоднозначные числовые форматы не поддерживаются') from None
     return text
+
+
+def validate_interview_location(value):
+    _interview_text(value, 'interview_location')
+    address_for_speech(value)
+    return value
 
 
 class Queue:
@@ -64,7 +70,7 @@ class Queue:
         finally:
             db.close()
 
-    def create(self, idempotency_key, scenario, phone, organization, vacancy, interview_time):
+    def create(self, idempotency_key, scenario, phone, organization, vacancy, interview_time, interview_location):
         if not isinstance(idempotency_key, str) or not idempotency_key or any(unicodedata.category(c) == 'Cc' for c in idempotency_key):
             raise ValueError('invalid idempotency_key')
         try:
@@ -79,7 +85,8 @@ class Queue:
         request = dict(scenario=scenario, phone=phone,
                        organization=_interview_text(organization, 'organization'),
                        vacancy=_interview_text(vacancy, 'vacancy'),
-                       interview_time=interview_time)
+                       interview_time=interview_time,
+                       interview_location=validate_interview_location(interview_location))
         parsed = parse_interview_datetime(interview_time)
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')

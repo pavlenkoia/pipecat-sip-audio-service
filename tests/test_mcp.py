@@ -190,9 +190,13 @@ def test_real_http_mcp_auth_and_idempotency(tmp_path, monkeypatch):
                     assert 'ISO 8601' in create_tool.input_schema['properties']['interview_time']['description']
                     assert create_tool.input_schema['additionalProperties'] is False
                     args = {'idempotency_key': 'request', 'phone': '+712345',
-                            'organization': 'Эковен', 'vacancy': 'инженер',
+                            'organization': 'Эковен', 'vacancy': 'инженер', 'interview_location': 'улица Мира, дом 1',
                             'interview_time': (datetime.now(timezone(timedelta(hours=5))) +
                                                timedelta(days=365)).replace(microsecond=0).isoformat()}
+                    missing = dict(args)
+                    del missing['interview_location']
+                    assert (await client.call_tool('create_interview_call', missing)).is_error
+                    assert (await client.call_tool('create_interview_call', {**args, 'interview_location': ''})).is_error
                     invalid = await client.call_tool('create_interview_call', {
                         **args, 'idempotency_key': 'invalid-time',
                         'interview_time': 'в четверг, десятого декабря, в десять часов'})

@@ -34,7 +34,7 @@ from .dialog import Conversation, DialogLLMSettings, Jev, REMINDER_CHOICE
 from .gigaam import GigaAMStream
 from .interview import INTERVIEW_CHOICE, Interview
 from .reminder import Reminder
-from .spoken_numbers import for_speech
+from .spoken_numbers import for_speech, interview_for_speech
 from .xiaozhi import XiaozhiSession
 
 _Transcriber = GigaAMStream
@@ -489,7 +489,8 @@ class RecordEcho:
                         if was_opening and reply == interview_settings.greeting and prepared_greeting is not None:
                             pcm = prepared_greeting
                         else:
-                            pcm = await _fetch_silero_prompt(silero_url, for_speech(reply))
+                            pcm = await _fetch_silero_prompt(
+                                silero_url, interview_for_speech(reply, interview_settings.interview_location))
                         if notice_task is not None:
                             if notice_started:
                                 await notice_task

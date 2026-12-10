@@ -1,5 +1,9 @@
 # Log
 
+- 2026-12-10T07:29:13Z — update: notes/interview-invitation.md
+
+- 2026-12-10T07:14:48Z — update: notes/interview-invitation.md
+
 - 2026-12-10T06:43:23Z — [запись обеих сторон](/notes/interview-invitation.md) добавлена к новым звонкам-собеседованиям без изменения входной трассы (`raw/full-call-recording-2026-12-10.md`).
 
 - 2026-12-10T06:13:03Z — [дашборд звонков](/notes/interview-invitation.md) отделён от MCP и не меняет срок хранения (`raw/calls-dashboard-decision-2026-12-10.md`).

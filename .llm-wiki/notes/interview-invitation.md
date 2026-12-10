@@ -4,7 +4,7 @@ title: Согласование времени собеседования
 description: Управляемый звонок с одним предложенным сроком и сбором встречного предложения без бронирования.
 tags: [dialog, interview, outbound]
 sources: [raw/call3-interview-plan-2026-12-08.md, raw/call3-automatic-service-2026-12-08.md, raw/call3-repeat-feedback-2026-12-08.md, raw/recruiter-tts-cache-proposal-2026-12-08.md, raw/call3-ekaterina-voice-2026-12-08.md, raw/call3-ekaterina-rejected-2026-12-08.md, raw/call3-spoken-numbers-2026-12-08.md, raw/call3-choice-feedback-2026-12-08.md, raw/call3-jev-diagnostics-correction-2026-12-08.md, raw/call3-jev-choice-check-2026-12-08.md, raw/call3-natural-closing-2026-12-08.md, raw/call3-time-question-trace-2026-12-08.md, raw/call3-conversation-guidance-2026-12-08.md, raw/call3-time-question-jev-check-2026-12-08.md, raw/call3-availability-timeout-2026-12-08.md, raw/call3-jev-latency-retries-study-2026-12-08.md, raw/call3-jev-retry-decision-2026-12-08.md, raw/call3-dialogue-v6-2026-12-09.md, raw/call3-opt-out-result-2026-12-09.md, raw/call3-other-day-trace-2026-12-09.md, raw/call3-single-offer-decision-2026-12-09.md, raw/call3-jev-offer-threshold-2026-12-09.md, raw/call3-opening-and-early-turn-trace-2026-12-09.md, raw/call3-wait-for-first-speech-2026-12-09.md, raw/call3-whisper-crosscheck-2026-12-09.md, raw/call3-vad-stop-pause-2026-12-09.md, raw/call3-next-week-loop-2026-12-09.md, raw/call3-period-and-wait-fix-2026-12-09.md, raw/call3-stt-loop-2026-12-09.md, raw/call3-repeat-twice-2026-12-09.md, raw/call3-stt-feedback-no-2026-12-09.md, raw/call3-gigaam-context-study-2026-12-09.md, raw/call3-preroll-tuning-2026-12-09.md, raw/call3-preroll-vad-replay-2026-12-09.md, raw/call3-false-goodbye-2026-12-09.md, raw/call3-false-goodbye-pcm-study-2026-12-09.md, raw/call3-empty-stt-repeat-2026-12-09.md, raw/call3-empty-stt-audio-2026-12-09.md, raw/call3-preroll-boundary-fix-2026-12-09.md, raw/call3-six-hours-jev-loop-2026-12-09.md, raw/call3-five-hours-extraction-2026-12-09.md, raw/call3-hours-postfix-check-2026-12-09.md, raw/call3-wait-phrase-2026-12-09.md, raw/recruiter-mcp-decision-2026-12-09.md, raw/recruiter-mcp-deployment-2026-12-09.md, raw/recruiter-mcp-technical-date-2026-12-09.md, raw/recruiter-mcp-local-time-2026-12-09.md, raw/recruiter-mcp-no-local-wording-2026-12-09.md, raw/sip-audio-mcp-contract-2026-12-09.md, raw/sip-audio-mcp-machine-time-2026-12-09.md, raw/call3-direct-offer-consent-2026-12-09.md, raw/call3-prepared-opening-2026-12-09.md, raw/mcp-invitation-jev-retries-2026-12-10.md]
-timestamp: 2026-12-10T05:35:44Z
+timestamp: 2026-12-10T07:29:13Z
 ---
 
 # Согласование времени собеседования
@@ -114,6 +114,10 @@ timestamp: 2026-12-10T05:35:44Z
 По [согласованному решению](/raw/calls-dashboard-decision-2026-12-10.md) отдельный read-only дашборд читает очередь и показывает сохранённые результаты и входное аудио без изменения MCP, worker и срока хранения. Отдельный процесс изолирует просмотр от выполнения звонков; общий пароль и годовые независимые сессии упрощают доступ, но обычный HTTP не защищает пароль и персональные данные в сети.
 
 По [новому требованию](/raw/full-call-recording-2026-12-10.md) новые звонки-собеседования дополнительно записывают вход абонента и локально переданный выход бота в отдельные каналы `conversation.wav`; исходный `input.wav` и временные смещения трассы сохраняются. Это позволяет прослушивать обе стороны в дашборде, не восстанавливая голос бота в старых записях. Совмещение приблизительное, запись локального выхода не подтверждает слышимость или доставку.
+
+По [согласованному решению об адресе](/raw/mcp-interview-location-decision-2026-12-10.md) MCP требует произносимый адрес и не набирает старые ожидающие задания без него. Ответы на вопросы о месте сохраняют адрес и актуальный срок; вводная LLM не содержит фактов, цифры преобразуются только для синтеза. При согласии на исходное время новая финальная фраза называет адрес и обещает СМС, которую отправляет внешняя сторона; сервис не выполняет бронирование. Ручной `call3` и встречное предложение сохраняют прежние правила. Телефонная слышимость и доставка СМС не проверены.
+
+После [отзыва о тестовом звонке](/raw/mcp-interview-closing-feedback-2026-12-10.md) итоговая MCP-реплика использует грамматически нейтральную вводную даты и времени, заканчивается прощанием, а для TTS «СМС» заменяется на «эсэмэс» без изменения сохранённого текста. Трасса показала локальное завершение прежней реплики без слов прощания; причина субъективно резкого окончания и слышимость исправления по телефону не установлены. Сервис по-прежнему не отправляет обещанную СМС автоматически.
 
 ## Возможность: качественный TTS с кешем
 
@@ -379,3 +383,11 @@ timestamp: 2026-12-10T05:35:44Z
   kind: decision
   summary: Новые звонки-собеседования дополнительно сохраняют обе стороны разговора; старое входное аудио не восстанавливается.
   source: raw/full-call-recording-2026-12-10.md
+
+- time: 2026-12-10T07:14:48Z
+  kind: decision
+  summary: "Адрес обязателен для MCP, СМС обеспечивает внешняя сторона; бронирование не выполняется."
+
+- time: 2026-12-10T07:29:13Z
+  kind: decision
+  summary: "По отзыву тестового звонка исправлены вводная даты, произношение СМС и прощание."

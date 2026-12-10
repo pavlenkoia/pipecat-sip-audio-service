@@ -8,7 +8,7 @@ from sip_audio_service.recruiter_queue import Queue
 
 
 def create(q, key, phone='+712345'):
-    return q.create(key, 'interview', phone, ' Эковен ', 'инженер', FUTURE)
+    return q.create(key, 'interview', phone, ' Эковен ', 'инженер', FUTURE, 'улица Мира, дом 1')
 
 
 def test_idempotency_fifo_cancel_and_feed(tmp_path):
@@ -58,9 +58,9 @@ def test_invalid_key(tmp_path, key):
 def test_unspoken_interview_time_is_rejected_before_queueing(tmp_path, value):
     q = Queue(tmp_path / 'queue.db')
     with pytest.raises(ValueError):
-        q.create('key', 'interview', '+712345', 'Компания', 'инженер', value)
+        q.create('key', 'interview', '+712345', 'Компания', 'инженер', value, 'улица Мира, дом 1')
     assert q.claim() is None
-    accepted = q.create('key', 'interview', '+712345', 'Компания', 'инженер', FUTURE)
+    accepted = q.create('key', 'interview', '+712345', 'Компания', 'инженер', FUTURE, 'улица Мира, дом 1')
     assert accepted['status'] == 'queued'
 
 
@@ -76,8 +76,43 @@ def test_unspoken_interview_time_is_rejected_before_queueing(tmp_path, value):
 def test_timezone_in_interview_time_is_rejected_before_queueing(tmp_path, value):
     q = Queue(tmp_path / 'queue.db')
     with pytest.raises(ValueError):
-        q.create('key', 'interview', '+712345', 'Компания', 'инженер', value)
+        q.create('key', 'interview', '+712345', 'Компания', 'инженер', value, 'улица Мира, дом 1')
     assert q.claim() is None
+
+
+def test_location_validation_and_idempotency(tmp_path):
+    q = Queue(tmp_path / 'queue.db')
+    args = ('key', 'interview', '+712345', 'Компания', 'инженер', FUTURE)
+    for invalid in ('', ' ', 'дом 1.2.3'):
+        with pytest.raises(ValueError):
+            q.create(*args, invalid)
+    assert q.claim() is None
+    first = q.create(*args, 'дом 99б')
+    assert q.create(*args, 'дом 99б') == first
+    with pytest.raises(ValueError, match='idempotency_conflict'):
+        q.create(*args, 'дом 99в')
+
+
+@pytest.mark.parametrize('recover', [False, True])
+def test_old_job_without_location_fails_before_invitation(tmp_path, monkeypatch, recover):
+    import asyncio
+    from sip_audio_service.sip_audio_mcp import Worker
+
+    q = Queue(tmp_path / 'queue.db')
+    job = create(q, 'old')
+    with q.connect() as db:
+        row = db.execute('SELECT request FROM calls WHERE id=?', (job['id'],)).fetchone()
+        request = json.loads(row['request'])
+        del request['interview_location']
+        db.execute('UPDATE calls SET request=? WHERE id=?', (json.dumps(request), job['id']))
+    if recover:
+        q.claim()
+        q.recover_preparing()
+    worker = Worker(q, tmp_path / 'missing.yaml', tmp_path, 0, tmp_path, tmp_path / 'lock', 10)
+    monkeypatch.setattr(worker, 'call', lambda *args: pytest.fail('call must not run'))
+    asyncio.run(worker.execute(q.claim()))
+    result = q.get([job['id']])['calls'][0]
+    assert (result['status'], result['error_code']) == ('failed', 'invalid_interview_location')
 
 
 def test_cleanup_preserves_active_and_never_reuses_events(tmp_path, monkeypatch):

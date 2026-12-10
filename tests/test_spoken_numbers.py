@@ -1,6 +1,6 @@
 import pytest
 
-from sip_audio_service.spoken_numbers import for_speech
+from sip_audio_service.spoken_numbers import address_for_speech, for_speech, interview_for_speech
 
 
 @pytest.mark.parametrize(('text', 'expected'), [
@@ -30,3 +30,40 @@ def test_spoken_numbers(text, expected):
 def test_ambiguous_or_invalid_numbers_are_not_spoken_as_something_else(text):
     with pytest.raises(ValueError):
         for_speech(text)
+
+
+@pytest.mark.parametrize(('text', 'expected'), [
+    ('улица Братьев Кашириных, дом 99б', 'улица Братьев Кашириных, дом девяносто девять бэ'),
+    ('дом 99, корпус 2, строение 3', 'дом девяносто девять, корпус два, строение три'),
+    ('дом 99/2', 'дом девяносто девять дробь два'),
+    ('дом 99-2', 'дом девяносто девять дефис два'),
+    ('улица 40 лет Победы', 'улица сорок лет Победы'),
+    ('1-я улица', 'первая улица'),
+    ('дом 99.', 'дом девяносто девять.'),
+])
+def test_address_numbers(text, expected):
+    assert address_for_speech(text) == expected
+
+
+@pytest.mark.parametrize('text', ['дом 1.2.3', 'дом 10000', 'дом 1:30', 'дом 1/2/3', 'дом -3'])
+def test_unsupported_address_numbers(text):
+    with pytest.raises(ValueError):
+        address_for_speech(text)
+
+
+def test_address_in_reply_is_converted_only_for_speech():
+    address = 'улица Мира, дом 99/2'
+    reply = f'Адрес: {address}. Время: 15:30.'
+    assert interview_for_speech(reply, address) == (
+        'Адрес: улица Мира, дом девяносто девять дробь два. '
+        'Время: пятнадцать часов тридцать минут.')
+    assert address in reply
+
+
+def test_sms_is_spoken_phonetically_without_changing_dialogue():
+    location = 'улица Мира, дом 99б'
+    text = f'Адрес: {location}. Отправлю СМС-сообщением. Спасибо, до свидания!'
+    assert interview_for_speech(text, location) == (
+        'Адрес: улица Мира, дом девяносто девять бэ. '
+        'Отправлю эсэмэс-сообщением. Спасибо, до свидания!')
+    assert 'СМС-сообщением' in text

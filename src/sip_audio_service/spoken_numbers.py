@@ -49,6 +49,70 @@ def _number(n: int, genitive: bool = False, feminine: bool = False) -> str:
         parts.append(word)
     return ' '.join(parts)
 
+_ADDRESS_LETTERS = dict(zip(
+    'абвгдеёжзийклмнопрстуфхцчшщыэюяabcdefghijklmnopqrstuvwxyz',
+    ('а', 'бэ', 'вэ', 'гэ', 'дэ', 'е', 'ё', 'жэ', 'зэ', 'и', 'и краткое', 'ка', 'эль', 'эм',
+     'эн', 'о', 'пэ', 'эр', 'эс', 'тэ', 'у', 'эф', 'ха', 'цэ', 'че', 'ша', 'ща', 'ы', 'э', 'ю', 'я',
+     'эй', 'би', 'си', 'ди', 'и', 'эф', 'джи', 'эйч', 'ай', 'джей', 'кей', 'эл', 'эм', 'эн',
+     'оу', 'пи', 'кью', 'ар', 'эс', 'ти', 'ю', 'ви', 'дабл-ю', 'экс', 'уай', 'зэд')))
+_ADDRESS_ORDINAL = {
+    1: 'перв', 2: 'втор', 3: 'треть', 4: 'четвёрт', 5: 'пят', 6: 'шест',
+    7: 'седьм', 8: 'восьм', 9: 'девят', 10: 'десят', 11: 'одиннадцат',
+    12: 'двенадцат', 13: 'тринадцат', 14: 'четырнадцат', 15: 'пятнадцат',
+    16: 'шестнадцат', 17: 'семнадцат', 18: 'восемнадцат', 19: 'девятнадцат',
+    20: 'двадцат', 30: 'тридцат', 40: 'сороков', 50: 'пятидесят',
+    60: 'шестидесят', 70: 'семидесят', 80: 'восьмидесят', 90: 'девяност',
+}
+
+
+def address_for_speech(text: str) -> str:
+    """Spell supported address numbers, rejecting ambiguous numeric formats."""
+    if re.search(r'(?<!\w)[-−]\s*\d', text):
+        raise ValueError('unsupported address number')
+    def replace(match: re.Match) -> str:
+        token = match.group()
+        ordinal = re.fullmatch(r'(\d+)-(й|я|е|го|му|м|ю)', token, re.IGNORECASE)
+        if ordinal:
+            n = int(ordinal[1])
+            suffix = ordinal[2].lower()
+            last = n if n <= 20 or n % 10 == 0 else n % 10
+            if n > 99 or last not in _ADDRESS_ORDINAL:
+                raise ValueError('unsupported address ordinal')
+            stem = _ADDRESS_ORDINAL[last]
+            endings = {'й': 'ий' if last == 3 else 'ой' if last == 2 else 'ый',
+                       'я': 'я' if last == 3 else 'ая', 'е': 'е' if last == 3 else 'ое',
+                       'го': 'его' if last == 3 else 'ого', 'му': 'ему' if last == 3 else 'ому',
+                       'м': 'ем' if last == 3 else 'ом', 'ю': 'ю' if last == 3 else 'ую'}
+            prefix = _number(n - last) + ' ' if n != last else ''
+            return prefix + stem + endings[suffix]
+        house = re.fullmatch(r'(\d+)(?:([/-])(\d+))?([а-яёa-z])?', token, re.IGNORECASE)
+        if not house:
+            raise ValueError('unsupported address number')
+        result = _number(int(house[1]))
+        if house[2]:
+            result += (' дробь ' if house[2] == '/' else ' дефис ') + _number(int(house[3]))
+        if house[4]:
+            try:
+                result += ' ' + _ADDRESS_LETTERS[house[4].lower()]
+            except KeyError:
+                raise ValueError('unsupported address letter') from None
+        return result
+
+    converted = re.sub(r'\d[\w/:–—-]*(?:\.\d[\w./:–—-]*)?', replace, text, flags=re.UNICODE)
+    if re.search(r'\d', converted):
+        raise ValueError('unsupported address number')
+    return for_speech(converted)
+
+
+def interview_for_speech(text: str, location: str | None) -> str:
+    """Render a reply without interpreting address punctuation as dates or ranges."""
+    if not location or location not in text:
+        return for_speech(text)
+    return address_for_speech(location).join(
+        for_speech(part).replace('СМС-сообщением', 'эсэмэс-сообщением')
+        for part in text.split(location)
+    )
+
 
 def for_speech(text: str) -> str:
     """Spell numbers for interview TTS; reject ambiguous numeric formats."""

@@ -363,6 +363,7 @@ def test_interview_notice_waits_for_processing_and_serializes_playback(tmp_path,
             def __init__(self, *args):
                 self.diagnostic = {}
                 self.result = {}
+                self.state = 'offer'
             async def reply(self, text):
                 llm_started.set()
                 if slow_stage == 'llm':

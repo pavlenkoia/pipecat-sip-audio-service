@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 import yaml
 
 from .dialog import DialogLLMSettings, InterviewSettings, InterviewSlot, ReminderSettings
-from .spoken_numbers import for_speech
+from .spoken_numbers import address_for_speech, for_speech
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,10 +153,14 @@ def _dialog_settings(value: Any) -> DialogLLMSettings | None:
     if dialog.get("interview") is not None:
         name = "scenario.dialog_llm.interview"
         values = _mapping(dialog["interview"], name)
-        if not {"organization", "vacancy", "slot"} <= set(values) or set(values) - {"organization", "vacancy", "slot", "greeting"}:
-            raise ValueError(f"{name} requires organization, vacancy and slot, with optional greeting")
+        if not {"organization", "vacancy", "slot"} <= set(values) or set(values) - {"organization", "vacancy", "slot", "greeting", "interview_location"}:
+            raise ValueError(f"{name} requires organization, vacancy and slot, with optional greeting and interview_location")
         organization = _interview_text(values["organization"], f"{name}.organization")
         vacancy = _interview_text(values["vacancy"], f"{name}.vacancy")
+        location = values.get("interview_location")
+        if location is not None:
+            _interview_text(location, f"{name}.interview_location")
+            address_for_speech(location)
         greeting = values.get("greeting")
         if greeting is not None:
             try:
@@ -184,6 +188,7 @@ def _dialog_settings(value: Any) -> DialogLLMSettings | None:
             InterviewSlot(*slot_values),
             _bearer_key("TYPESAFE_API_KEY"),
             greeting,
+            location,
         )
     return DialogLLMSettings(f"{base_url.rstrip('/')}/chat/completions", model, key, effort, reminder, interview)
 

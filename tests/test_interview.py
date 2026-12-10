@@ -26,11 +26,16 @@ class Model:
                 'не понедельник, другой день': 'proposed_time',
                 'во сколько': 'time_question', 'во сколько собеседование': 'time_question',
                 'какое время собеседования': 'time_question',
+                'куда?': 'location_question', 'где собеседование?': 'location_question',
+                'где и во сколько?': 'location_time_question',
                 'спасибо': 'thanks', 'где офис': 'other_question', 'пошла нахер': 'stop',
                 'неразборчиво': 'unclear_speech', 'повторите': 'repeat_question',
                 'условия': 'conditions', 'занят': 'busy', 'ошибка': 'wrong_number',
                 'отказ': 'not_interested', 'стоп': 'stop',
                 'ничего': 'proposed_time'}.get(text, 'unknown')
+
+    async def interview_location_intro(self, text):
+        return 'Собеседование состоится по адресу: '
 
 
     async def interview_time(self, text, *, question):
@@ -69,6 +74,91 @@ async def invited(controller):
     assert offer.text == ('Здравствуйте! Вы отправляли резюме в компанию «Компания» на вакансию инженера. '
                           'Хотим пригласить вас на собеседование. Вам удобно прийти в четверг в два?')
     assert controller.result['outcome'] == 'unconfirmed'
+
+
+@pytest.mark.parametrize('question', ['куда?', 'где собеседование?', 'где и во сколько?'])
+@pytest.mark.parametrize('state', ['offer', 'collect_time', 'confirm_proposal', 'settled'])
+def test_location_questions_preserve_interview_context(question, state):
+    from dataclasses import replace
+
+    async def exercise():
+        controller, _ = make_interview()
+        controller.settings = replace(controller.settings, interview_location='улица Мира, дом 99/2')
+        await invited(controller)
+        if state in ('collect_time', 'confirm_proposal'):
+            await deliver(controller, 'нет')
+            await deliver(controller, 'вторник')
+            if state == 'confirm_proposal':
+                await deliver(controller, 'после трёх')
+        elif state == 'settled':
+            await deliver(controller, 'да')
+        before = (controller.state, controller.period, controller.day, controller.time, dict(controller.result))
+        reply = await controller.reply(question)
+        assert 'улица Мира, дом 99/2' in reply.text
+        if question == 'где и во сколько?':
+            assert ('во вторник' if state in ('collect_time', 'confirm_proposal') else 'четверг') in reply.text.lower()
+        assert (controller.state, controller.period, controller.day, controller.time, controller.result) == before
+        assert reply.terminal == (state == 'settled')
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize(('response', 'expected'), [
+    ('Встреча пройдёт по адресу:', 'Встреча пройдёт по адресу: '),
+    ('Адрес: 99', 'Собеседование состоится по адресу: '),
+    ('Адрес:\nулица', 'Собеседование состоится по адресу: '),
+    ('Адрес офиса:', 'Собеседование состоится по адресу: '),
+    (RuntimeError('offline'), 'Собеседование состоится по адресу: '),
+    (TimeoutError(), 'Собеседование состоится по адресу: '),
+])
+def test_location_intro_validation_and_fallback(monkeypatch, response, expected):
+    from sip_audio_service.dialog import Conversation, DialogLLMSettings
+
+    async def fake_reply(self, text):
+        if isinstance(response, Exception):
+            raise response
+        return response
+
+    monkeypatch.setattr(Conversation, 'reply', fake_reply)
+    conversation = Conversation(DialogLLMSettings('http://unused', 'model', 'key'), None)
+    assert asyncio.run(conversation.interview_location_intro('Где?')) == expected
+
+
+def test_location_call_acceptance_has_agreed_closing():
+    from dataclasses import replace
+
+    async def exercise():
+        controller, _ = make_interview()
+        controller.settings = replace(controller.settings, interview_location='улица Мира, дом 99б')
+        await invited(controller)
+        reply = await controller.reply('да')
+        assert reply.text == (
+            'Отлично, договорились! Я вас записала. Дата и время собеседования: '
+            'В четверг, семнадцатого декабря, в два часа дня. Адрес: улица Мира, дом 99б. '
+            'Более подробную информацию я отправлю вам СМС-сообщением. Спасибо, до свидания!')
+        assert controller.result['outcome'] == 'selected_slot'
+        assert reply.next_state == 'settled'
+
+    asyncio.run(exercise())
+
+
+def test_mcp_friday_closing_names_date_without_case_error():
+    from dataclasses import replace
+
+    async def exercise():
+        controller, _ = make_interview()
+        controller.settings = replace(
+            controller.settings,
+            slot=InterviewSlot('в пятницу', 'пятница, одиннадцатого декабря, в четырнадцать часов'),
+            interview_location='улица Мира, дом 99б',
+        )
+        controller.state = 'offer'
+        reply = await controller.reply('да')
+        assert 'Дата и время собеседования: пятница, одиннадцатого декабря, в четырнадцать часов.' in reply.text
+        assert reply.text.endswith('Спасибо, до свидания!')
+        assert controller.result['outcome'] == 'selected_slot'
+
+    asyncio.run(exercise())
 
 
 @pytest.mark.parametrize('response', ['да', 'подходит', 'четверг'])
