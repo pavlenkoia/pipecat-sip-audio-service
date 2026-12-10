@@ -1,6 +1,7 @@
 """Read-only HTTP dashboard for recruiter calls."""
 
 import argparse
+import asyncio
 import hashlib
 import hmac
 import secrets
@@ -117,6 +118,43 @@ async def calls(request):
     return web.json_response({'calls': [_record(row) for row in rows[:50]], 'has_next': len(rows) > 50})
 
 
+async def call_events(request):
+    uri = request.app['database'].absolute().as_uri() + '?mode=ro'
+    try:
+        db = sqlite3.connect(uri, uri=True)
+        try:
+            version = db.execute('PRAGMA data_version').fetchone()[0]
+        except sqlite3.Error:
+            db.close()
+            raise
+    except sqlite3.Error as exc:
+        raise web.HTTPServiceUnavailable(text='База данных недоступна') from exc
+
+    try:
+        response = web.StreamResponse(headers={
+            'Content-Type': 'text/event-stream',
+            'Cache-Control': 'no-cache',
+            'X-Accel-Buffering': 'no',
+        })
+        await response.prepare(request)
+        await response.write(b': connected\n\n')
+        keepalive = time.monotonic() + 15
+        while True:
+            await asyncio.sleep(1)
+            current = db.execute('PRAGMA data_version').fetchone()[0]
+            if current != version:
+                version = current
+                await response.write(b'event: changed\ndata: {}\n\n')
+            if time.monotonic() >= keepalive:
+                await response.write(b': keepalive\n\n')
+                keepalive = time.monotonic() + 15
+    except (ConnectionError, sqlite3.Error):
+        pass
+    finally:
+        db.close()
+    return response
+
+
 async def call(request):
     rows = _query(request.app['database'], 'SELECT * FROM calls WHERE id=?', (request.match_info['id'],))
     if not rows:
@@ -179,6 +217,7 @@ def create_app(database: Path, artifacts: Path, password: str) -> web.Applicatio
     app.router.add_post('/logout', logout)
     app.router.add_get('/', index)
     app.router.add_get('/api/calls', calls)
+    app.router.add_get('/api/calls/events', call_events)
     app.router.add_get('/api/calls/{id}/audio', audio)
     app.router.add_get('/api/calls/{id}', call)
     return app

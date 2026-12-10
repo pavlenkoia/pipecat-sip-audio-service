@@ -98,3 +98,53 @@ def test_dashboard(tmp_path):
     asyncio.run(run())
     with pytest.raises(ValueError):
         create_app(tmp_path / 'db', tmp_path, '')
+
+
+def test_call_events(tmp_path):
+    async def run():
+        db = tmp_path / 'queue.sqlite3'
+        queue = Queue(db)
+        call_id = queue.create('first', 'interview', '+123456', 'Компания', 'Вакансия',
+                               '2099-01-01T12:00:00+03:00', 'улица Мира')['id']
+        clients = [TestClient(TestServer(create_app(db, tmp_path, 'secret'))) for _ in range(2)]
+        streams = []
+        try:
+            for client in clients:
+                await client.start_server()
+                assert (await client.get('/api/calls/events')).status == 401
+                await client.post('/login', data={'password': 'secret'})
+                stream = await client.get('/api/calls/events')
+                streams.append(stream)
+                assert stream.status == 200
+                assert stream.headers['Content-Type'] == 'text/event-stream'
+                assert stream.headers['Cache-Control'] == 'no-cache'
+                assert stream.headers['X-Accel-Buffering'] == 'no'
+                assert await asyncio.wait_for(stream.content.readuntil(b'\n\n'), 2) == b': connected\n\n'
+            await asyncio.sleep(1.1)
+            assert all(not stream.content._buffer for stream in streams)
+            with queue.connect() as connection:
+                connection.execute('UPDATE calls SET status=? WHERE id=?', ('failed', call_id))
+            for stream in streams:
+                assert await asyncio.wait_for(stream.content.readuntil(b'\n\n'), 3) == b'event: changed\ndata: {}\n\n'
+            assert (await (await clients[0].get('/api/calls')).json())['calls'][0]['status'] == 'failed'
+            new_id = queue.create('second', 'interview', '+123456', 'Компания', 'Вакансия',
+                                  '2099-01-01T12:00:00+03:00', 'улица Мира')['id']
+            for stream in streams:
+                assert await asyncio.wait_for(stream.content.readuntil(b'\n\n'), 3) == b'event: changed\ndata: {}\n\n'
+            assert (await (await clients[0].get('/api/calls')).json())['calls'][0]['id'] == new_id
+        finally:
+            for stream in streams:
+                stream.close()
+            for client in clients:
+                await client.close()
+
+        missing_db = tmp_path / 'missing.sqlite3'
+        missing = TestClient(TestServer(create_app(missing_db, tmp_path, 'secret')))
+        await missing.start_server()
+        try:
+            await missing.post('/login', data={'password': 'secret'})
+            assert (await missing.get('/api/calls/events')).status == 503
+            assert not missing_db.exists()
+        finally:
+            await missing.close()
+    asyncio.run(run())
