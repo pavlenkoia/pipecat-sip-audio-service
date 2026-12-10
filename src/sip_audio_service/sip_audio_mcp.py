@@ -181,8 +181,13 @@ class Worker:
             if result.get('trace_error'):
                 error = result['trace_error']
                 _, result['dialogue'] = _partial(root)
-            if result['technical'].get('status') == 'interrupted' and not error:
-                error = f'Разговор прерван: {result["technical"].get("end_reason")}'
+            technical = result['technical']
+            outcome_before_hangup = (
+                technical.get('end_reason') == 'remote_hangup'
+                and interview.get('outcome') not in (None, 'unconfirmed')
+            )
+            if technical.get('status') == 'interrupted' and not error and not outcome_before_hangup:
+                error = f'Разговор прерван: {technical.get("end_reason")}'
             self.queue.finish(job['id'], 'failed' if error else 'completed', outcome=interview.get('outcome'),
                               slot=interview.get('slot'), proposed_time=interview.get('proposed_time'),
                               error_code='call_error' if error else None, error_message=error,

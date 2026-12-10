@@ -2,6 +2,10 @@
 
 - 2026-12-10T10:04:53Z — [публичный диалог MCP](/notes/mcp-dialogue.md) ограничен говорящим и текстом по указанию пользователя (`raw/mcp-dialogue-result-only-2026-12-10.md`).
 
+- 2026-12-10T08:30:05Z — [статус MCP](/notes/interview-invitation.md) допускает отбой во время прощания после определённого исхода (`raw/mcp-interrupted-closing-2026-12-10.md`).
+
+- 2026-12-10T08:26:23Z — [статус MCP после прощания](/notes/interview-invitation.md) отделён от технического прерывания (`raw/mcp-completed-closing-2026-12-10.md`).
+
 - 2026-12-10T07:29:13Z — update: notes/interview-invitation.md
 
 - 2026-12-10T07:14:48Z — update: notes/interview-invitation.md

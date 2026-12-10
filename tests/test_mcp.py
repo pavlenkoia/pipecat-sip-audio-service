@@ -260,6 +260,53 @@ def test_real_http_mcp_auth_and_idempotency(tmp_path, monkeypatch):
     asyncio.run(run())
 
 
+@pytest.mark.parametrize(('outcome', 'drained', 'reason', 'technical_error', 'trace_error', 'status'), [
+    ('selected_slot', True, 'remote_hangup', None, None, 'completed'),
+    ('not_interested', True, 'remote_hangup', None, None, 'completed'),
+    ('selected_slot', False, 'remote_hangup', None, None, 'completed'),
+    ('unconfirmed', True, 'remote_hangup', None, None, 'failed'),
+    ('unconfirmed', False, 'remote_hangup', None, None, 'failed'),
+    (None, False, 'remote_hangup', None, None, 'failed'),
+    ('selected_slot', False, 'timeout', 'Техническая ошибка вызова: timeout', None, 'failed'),
+    ('selected_slot', False, 'remote_hangup', None, 'Ошибка трассы', 'failed'),
+    ('selected_slot', False, 'remote_hangup', 'Ошибка вызова', None, 'failed'),
+])
+def test_worker_status_after_interrupted_call(tmp_path, monkeypatch, outcome, drained, reason,
+                                              technical_error, trace_error, status):
+    from types import SimpleNamespace
+    from sip_audio_service import sip_audio_mcp
+
+    async def run():
+        queue = Queue(tmp_path / 'queue.db')
+        created = queue.create('key', 'interview', '89511160013', 'Компания', 'инженер',
+                               (datetime.now(timezone.utc) + timedelta(days=1)).isoformat(),
+                               'улица Мира, дом 1')
+        job = queue.claim()
+        worker = sip_audio_mcp.Worker(queue, tmp_path / 'config', tmp_path / 'ami', 53305,
+                                      tmp_path / 'artifacts', tmp_path / 'lock', 10)
+        monkeypatch.setattr(sip_audio_mcp, 'load_settings', lambda _: SimpleNamespace(
+            dialog_llm=SimpleNamespace(interview=SimpleNamespace(jev_api_key='key'))))
+
+        async def prepare(*args):
+            return 'invite'
+
+        monkeypatch.setattr(sip_audio_mcp, 'prepare_invitation', prepare)
+        worker.call = lambda job, greeting, root: {
+            'interview': {'outcome': outcome, 'closing_drained': drained, 'slot': 'пятница'},
+            'technical': {'status': 'interrupted', 'end_reason': reason},
+            'technical_error': technical_error, 'trace_error': trace_error, 'dialogue': [],
+        }
+        await worker.execute(job)
+        result = queue.get([created['id']])['calls'][0]
+        assert result['status'] == status
+        assert result['outcome'] == outcome
+        assert result['error_code'] == (None if status == 'completed' else 'call_error')
+        if status == 'failed':
+            assert result['error_message'] == (trace_error or technical_error or f'Разговор прерван: {reason}')
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize(('llm_status', 'text', 'jev_status', 'code'), [
     (500, 'ignored', 200, 'invitation_llm_error'),
     (200, '', 200, 'invitation_llm_error'),
