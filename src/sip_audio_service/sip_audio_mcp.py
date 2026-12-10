@@ -196,6 +196,15 @@ class Worker:
             interview, dialogue = _partial(root)
             if isinstance(exc, InvitationError):
                 code, message = exc.code, str(exc)
+                if exc.diagnostic is not None:
+                    try:
+                        fd = os.open(root / 'invitation_diagnostic.json',
+                                     os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+                            json.dump(exc.diagnostic, stream, ensure_ascii=False, indent=2)
+                            stream.write('\n')
+                    except OSError:
+                        message += '; не удалось сохранить диагностику приглашения'
             elif isinstance(exc, OriginateUncertain):
                 code, message = 'call_outcome_unknown', 'Исход вызова неизвестен; повтор запрещён'
             else:

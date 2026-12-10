@@ -1,4 +1,6 @@
 import asyncio
+import json
+import stat
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -307,6 +309,61 @@ def test_worker_status_after_interrupted_call(tmp_path, monkeypatch, outcome, dr
         assert result['error_code'] == (None if status == 'completed' else 'call_error')
         if status == 'failed':
             assert result['error_message'] == (trace_error or technical_error or f'Разговор прерван: {reason}')
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(('response', 'expected_status', 'expected_code'), [
+    ({'choice': 'matches', 'probabilities': {'matches': .79}}, 'low_probability', 'invitation_unverified'),
+    ({'choice': 'mismatch', 'probabilities': {'mismatch': .99}}, 'accepted', 'invitation_mismatch'),
+    (None, 'http_error', 'invitation_unverified'),
+])
+def test_worker_saves_failed_invitation_diagnostic(tmp_path, monkeypatch, response, expected_status, expected_code):
+    from types import SimpleNamespace
+    from sip_audio_service import sip_audio_mcp
+
+    async def run():
+        async def llm(request):
+            return web.json_response({'choices': [{'message': {'content': 'Приходите в четверг?'}}]})
+
+        async def jev(request):
+            if response is None:
+                return web.Response(status=503)
+            return web.json_response({'answers': {'intent': {'type': 'choice', **response}}})
+
+        app = web.Application()
+        app.router.add_post('/llm', llm)
+        app.router.add_post('/jev', jev)
+        async with TestServer(app) as server:
+            monkeypatch.setattr(dialog, '_JEV_ENDPOINT', str(server.make_url('/jev')))
+            monkeypatch.setattr(dialog, '_JEV_RETRY_BACKOFF', (0, 0))
+            settings = DialogLLMSettings(str(server.make_url('/llm')), 'model', 'secret')
+            monkeypatch.setattr(sip_audio_mcp, 'load_settings', lambda _: SimpleNamespace(
+                dialog_llm=SimpleNamespace(endpoint=settings.endpoint, model=settings.model,
+                                           api_key=settings.api_key, reasoning_effort=None,
+                                           interview=SimpleNamespace(jev_api_key='key'))))
+            queue = Queue(tmp_path / 'queue.db')
+            created = queue.create('key', 'interview', '+712345', 'Компания', 'инженер',
+                                   (datetime.now(timezone.utc) + timedelta(days=2)).replace(hour=10, minute=0, second=0, microsecond=0).isoformat(),
+                                   'улица Мира, дом 1')
+            worker = sip_audio_mcp.Worker(queue, tmp_path / 'config', tmp_path / 'ami', 53305,
+                                          tmp_path / 'artifacts', tmp_path / 'lock', 10)
+            worker.call = lambda *args: pytest.fail('звонок не должен начинаться')
+            await worker.execute(queue.claim())
+            result = queue.get([created['id']])['calls'][0]
+            assert result['status'] == 'failed'
+            assert result['error_code'] == expected_code
+            path = tmp_path / 'artifacts' / created['id'] / 'invitation_diagnostic.json'
+            saved = json.loads(path.read_text(encoding='utf-8'))
+            assert saved['invitation'] == 'Приходите в четверг?'
+            assert saved['jev']['status'] == expected_status
+            assert stat.S_IMODE(path.stat().st_mode) == 0o600
+            if response is None:
+                assert [attempt['http_status'] for attempt in saved['jev']['attempts']] == [503, 503, 503]
+            else:
+                assert saved['jev']['choice'] == response['choice']
+                assert saved['jev']['probability'] == next(iter(response['probabilities'].values()))
+                assert saved['jev']['threshold'] == .8
 
     asyncio.run(run())
 

@@ -36,9 +36,10 @@ INVITATION_CHOICE = ChoiceSpec(
 class InvitationError(Exception):
     """Invitation preparation failed before dialing."""
 
-    def __init__(self, code: str, message: str):
+    def __init__(self, code: str, message: str, *, diagnostic: dict | None = None):
         super().__init__(message)
         self.code = code
+        self.diagnostic = diagnostic
 
 
 async def prepare_invitation(queue: Queue, settings: DialogLLMSettings, jev_key: str,
@@ -96,6 +97,7 @@ async def prepare_invitation(queue: Queue, settings: DialogLLMSettings, jev_key:
                                       last_question=json.dumps(values, ensure_ascii=False))
     if verdict != 'matches':
         raise InvitationError('invitation_mismatch' if verdict == 'mismatch' else 'invitation_unverified',
-                              'Приглашение не прошло проверку Jev')
+                              'Приглашение не прошло проверку Jev',
+                              diagnostic={'invitation': text, 'jev': verifier.last_diagnostic})
     queue.save_greeting(key, text)
     return text

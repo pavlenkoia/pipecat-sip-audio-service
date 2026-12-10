@@ -1,5 +1,9 @@
 # Log
 
+- 2026-12-10T11:48:04Z — [диагностика отказа приглашения](/notes/interview-invitation.md) сохраняется приватно для новых заданий (`raw/mcp-invitation-diagnostics-decision-2026-12-10.md`).
+
+- 2026-12-10T11:41:01Z — [диагностика отказа Jev](/notes/interview-invitation.md): первопричина нового отказа не сохранена (`raw/mcp-invitation-unverified-diagnostics-2026-12-10.md`).
+
 - 2026-12-10T11:28:04Z — [дашборд звонков](/notes/interview-invitation.md) автоматически обновляет текущую страницу по SSE; прежний запрет заменён (`raw/calls-dashboard-live-update-2026-12-10.md`).
 
 - 2026-12-10T10:47:45Z — [защита MCP-звонка рекрутера](/notes/interview-invitation.md): лимит, посредник и повторяющийся диалог (`raw/recruiter-call-protection-2026-12-10.md`).
