@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+from contextvars import ContextVar
+from dataclasses import dataclass
 import json
 import logging
 import os
@@ -17,6 +19,14 @@ from .config import Settings
 
 logger = logging.getLogger(__name__)
 Scenario = Callable[[object, Path, Path, float, dict[str, str], Callable[[], Awaitable[None]]], Awaitable[None]]
+
+@dataclass
+class RecruiterDeadline:
+    deadline: float
+    limit_reached: bool = False
+
+
+recruiter_deadline: ContextVar[RecruiterDeadline | None] = ContextVar('recruiter_deadline', default=None)
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -77,6 +87,9 @@ async def run_call(connection, transport, data: dict, settings: Settings,
         "recording_path": None, "recording_duration_seconds": 0, "error": None,
     }
     logger.info("session_id=%s call started", session_id)
+    limit = (RecruiterDeadline(asyncio.get_running_loop().time() + settings.call_timeout_seconds)
+             if os.environ.get('SIP_RECRUITER_CALL') == '1' else None)
+    token = recruiter_deadline.set(limit)
     worker = asyncio.create_task(scenario(transport, settings.prompt_file, recording,
                                           settings.record_seconds, stages,
                                           lambda: _drain_audio(connection)))
@@ -93,6 +106,8 @@ async def run_call(connection, transport, data: dict, settings: Settings,
             result.update(status="interrupted", end_reason="timeout")
         else:
             worker.result()
+            if limit is not None and limit.limit_reached:
+                result.update(status="interrupted", end_reason="timeout")
     except Exception as exc:
         result.update(status="failed", end_reason="error", error=str(exc) or type(exc).__name__)
         logger.exception("session_id=%s scenario failed", session_id)
@@ -107,6 +122,7 @@ async def run_call(connection, transport, data: dict, settings: Settings,
             result.update(status="failed", end_reason="error", error=str(exc) or type(exc).__name__)
         for task in (stopping, deadline):
             task.cancel()
+        recruiter_deadline.reset(token)
         await asyncio.gather(stopping, deadline, return_exceptions=True)
         if result["status"] != "completed":
             for stage, state in stages.items():

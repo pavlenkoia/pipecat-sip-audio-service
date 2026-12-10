@@ -300,6 +300,10 @@ def test_worker_status_after_interrupted_call(tmp_path, monkeypatch, outcome, dr
         result = queue.get([created['id']])['calls'][0]
         assert result['status'] == status
         assert result['outcome'] == outcome
+        if outcome == 'selected_slot':
+            assert result['slot'] == 'пятница'
+        if reason == 'timeout':
+            assert 'timeout' in result['error_message']
         assert result['error_code'] == (None if status == 'completed' else 'call_error')
         if status == 'failed':
             assert result['error_message'] == (trace_error or technical_error or f'Разговор прерван: {reason}')

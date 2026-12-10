@@ -179,7 +179,7 @@ class Worker:
             interview = result['interview']
             error = result['technical_error']
             if result.get('trace_error'):
-                error = result['trace_error']
+                error = f"{error}; {result['trace_error']}" if error else result['trace_error']
                 _, result['dialogue'] = _partial(root)
             technical = result['technical']
             outcome_before_hangup = (

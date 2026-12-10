@@ -1,5 +1,7 @@
 # Log
 
+- 2026-12-10T10:47:45Z — [защита MCP-звонка рекрутера](/notes/interview-invitation.md): лимит, посредник и повторяющийся диалог (`raw/recruiter-call-protection-2026-12-10.md`).
+
 - 2026-12-10T10:04:53Z — [публичный диалог MCP](/notes/mcp-dialogue.md) ограничен говорящим и текстом по указанию пользователя (`raw/mcp-dialogue-result-only-2026-12-10.md`).
 
 - 2026-12-10T08:30:05Z — [статус MCP](/notes/interview-invitation.md) допускает отбой во время прощания после определённого исхода (`raw/mcp-interrupted-closing-2026-12-10.md`).

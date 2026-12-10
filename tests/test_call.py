@@ -149,6 +149,45 @@ def test_timeout_interrupts_playback(tmp_path):
     asyncio.run(run())
 
 
+def test_recruiter_deadline_bounds_hung_scenario_and_resets_context(tmp_path, monkeypatch):
+    from sip_audio_service.call import recruiter_deadline
+    monkeypatch.setenv('SIP_RECRUITER_CALL', '1')
+    async def run():
+        connection = Connection()
+        options = settings(tmp_path)
+        options.call_timeout_seconds = 0.05
+        cancelled = False
+        async def scenario(transport, prompt, recording, seconds, stages, drain):
+            nonlocal cancelled
+            assert recruiter_deadline.get() is not None
+            try:
+                await asyncio.Future()
+            finally:
+                cancelled = True
+        await run_call(connection, object(), {}, options, asyncio.get_running_loop().create_future(),
+                       asyncio.Event(), scenario)
+        result = json.loads(next(tmp_path.glob('*/result.json')).read_text())
+        assert (result['status'], result['end_reason']) == ('interrupted', 'timeout')
+        assert cancelled and connection.hangups == 1
+        assert recruiter_deadline.get() is None
+    asyncio.run(run())
+
+
+def test_recruiter_warning_completion_is_timeout(tmp_path, monkeypatch):
+    from sip_audio_service.call import recruiter_deadline
+    monkeypatch.setenv('SIP_RECRUITER_CALL', '1')
+    async def run():
+        async def scenario(transport, prompt, recording, seconds, stages, drain):
+            recruiter_deadline.get().limit_reached = True
+        connection = Connection()
+        await run_call(connection, object(), {}, settings(tmp_path), asyncio.get_running_loop().create_future(),
+                       asyncio.Event(), scenario)
+        result = json.loads(next(tmp_path.glob('*/result.json')).read_text())
+        assert (result['status'], result['end_reason']) == ('interrupted', 'timeout')
+        assert connection.hangups == 1
+    asyncio.run(run())
+
+
 def test_shutdown_does_not_wait_for_sip_handshake():
     class WaitingConnection:
         async def wait_established(self, timeout):

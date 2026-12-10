@@ -37,6 +37,7 @@ def run_call(*, config_path: Path, credentials: Path, sip_port: int, artifact: P
         config = yaml.safe_load(stream)
     if not isinstance(config, dict):
         raise ValueError('configuration must be a YAML mapping')
+    config.setdefault('scenario', {})['call_timeout_seconds'] = 180
     if greeting is not None:
         scenario = config['scenario']
         dialog = scenario['dialog_llm']
@@ -66,6 +67,15 @@ def run_call(*, config_path: Path, credentials: Path, sip_port: int, artifact: P
             settings.silero_prompt[0], for_speech(settings.dialog_llm.interview.greeting)))
     except RuntimeError as exc:
         raise CallError(f'Не удалось подготовить аудио приветствия: {exc}') from exc
+    try:
+        farewell_pcm = asyncio.run(_fetch_silero_prompt(
+            settings.silero_prompt[0], 'К сожалению, наше время закончилось. До свидания.'))
+    except RuntimeError as exc:
+        raise CallError(f'Не удалось подготовить аудио прощания: {exc}') from exc
+    farewell_path = artifact / 'farewell.pcm'
+    fd = os.open(farewell_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, 'wb') as stream:
+        stream.write(farewell_pcm)
     greeting_path = artifact / 'greeting.pcm'
     fd = os.open(greeting_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, 'wb') as stream:
@@ -77,6 +87,8 @@ def run_call(*, config_path: Path, credentials: Path, sip_port: int, artifact: P
         env = os.environ.copy()
         env['LOGURU_LEVEL'] = 'WARNING'
         env['SIP_PREPARED_GREETING_PCM'] = str(greeting_path.resolve())
+        env['SIP_RECRUITER_CALL'] = '1'
+        env['SIP_RECRUITER_FAREWELL_PCM'] = str(farewell_path.resolve())
         if lock_fd is not None:
             env['SIP_CALL_LOCK_FD'] = str(lock_fd)
             env['SIP_CALL_PARENT_PID'] = str(os.getpid())

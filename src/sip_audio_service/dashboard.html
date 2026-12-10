@@ -24,7 +24,7 @@ table{width:100%;table-layout:fixed;border-collapse:collapse;text-align:left}th{
 const $=id=>document.getElementById(id);
 const value=x=>x===null||x===undefined||x===''?'Нет данных':String(x);
 const statuses={queued:'В очереди',preparing:'Подготовка',calling:'Идёт звонок',completed:'Завершён',failed:'Ошибка',cancelled:'Отменён'};
-const outcomes={selected_slot:'Время согласовано',proposed_time:'Встречное предложение',unconfirmed:'Не подтверждено',do_not_call:'Просьба не звонить',not_interested:'Не заинтересован',busy:'Неудобно говорить',stop:'Разговор завершён',wrong_number:'Неверный номер'};
+const outcomes={selected_slot:'Время согласовано',proposed_time:'Встречное предложение',unconfirmed:'Не подтверждено',do_not_call:'Просьба не звонить',not_interested:'Не заинтересован',busy:'Неудобно говорить',stop:'Разговор завершён',wrong_number:'Неверный номер',intermediary:'Ответил посредник',repeated_dialogue:'Диалог повторяется'};
 let page=1, detailRequest=0;
 function label(map,x){return map[x]||value(x)}
 function badge(text,kind){const el=document.createElement('span');el.className='badge '+kind;el.textContent=text;return el}

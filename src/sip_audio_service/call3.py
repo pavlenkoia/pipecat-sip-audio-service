@@ -65,6 +65,8 @@ def _result(session: Path) -> tuple[str, str | None]:
         'wrong_number': 'Ошиблись номером',
         'stop': 'Собеседник попросил прекратить разговор',
         'do_not_call': 'Собеседник попросил больше не звонить',
+        'intermediary': 'Ответил посредник',
+        'repeated_dialogue': 'Диалог повторяется',
         'unconfirmed': 'Не договорились',
     }
     if outcome in ('selected_slot', 'proposed_time'):

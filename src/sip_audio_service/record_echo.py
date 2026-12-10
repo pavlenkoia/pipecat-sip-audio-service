@@ -32,10 +32,11 @@ from pipecat.workers.base_worker import WorkerParams
 from .conversation_recording import ConversationRecording, OutputRecordingProcessor
 from .dialog import Conversation, DialogLLMSettings, Jev, REMINDER_CHOICE
 from .gigaam import GigaAMStream
-from .interview import INTERVIEW_CHOICE, Interview
+from .interview import INTERVIEW_CHOICE, RECRUITER_CHOICE, Interview, question_choice
 from .reminder import Reminder
 from .spoken_numbers import for_speech, interview_for_speech
 from .xiaozhi import XiaozhiSession
+from .call import recruiter_deadline
 
 _Transcriber = GigaAMStream
 
@@ -387,6 +388,7 @@ class RecordEcho:
         prepared_greeting_path = os.environ.get('SIP_PREPARED_GREETING_PCM')
         prepared_greeting = Path(prepared_greeting_path).read_bytes() if prepared_greeting_path else None
         loop = asyncio.get_running_loop()
+        recruiter_limit = recruiter_deadline.get()
 
         def save_trace() -> None:
             if trace is not None:
@@ -448,7 +450,12 @@ class RecordEcho:
                 reminder = Reminder(reminder_settings, conversation, Jev(http, reminder_settings.jev_api_key, REMINDER_CHOICE))
                 deadline = loop.time() + reminder_settings.opening_wait_seconds
             elif interview_settings is not None:
-                reminder = Interview(interview_settings, conversation, Jev(http, interview_settings.jev_api_key, INTERVIEW_CHOICE))
+                choice = RECRUITER_CHOICE if recruiter_limit is not None else INTERVIEW_CHOICE
+                async def compare_question(text, questions):
+                    classifier = Jev(http, interview_settings.jev_api_key, question_choice(questions))
+                    return await classifier.classify(text, phase='comparison', last_question=None)
+                reminder = Interview(interview_settings, conversation, Jev(http, interview_settings.jev_api_key, choice),
+                                     compare_question if recruiter_limit is not None else None)
                 interview_opening_deadline = loop.time() + _INTERVIEW_OPENING_WAIT_SECONDS
                 deadline = interview_opening_deadline
 
@@ -527,8 +534,26 @@ class RecordEcho:
                     while True:
                         waiters = (event, response) if response is not None else (event,)
                         timeout = None if deadline is None else max(0, deadline - loop.time())
+                        if recruiter_limit is not None:
+                            warning = recruiter_limit.deadline - 5
+                            timeout = max(0, warning - loop.time()) if timeout is None else min(
+                                timeout, max(0, warning - loop.time()))
                         done, _ = await asyncio.wait(waiters, timeout=timeout,
                                                      return_when=asyncio.FIRST_COMPLETED)
+                        if recruiter_limit is not None and loop.time() >= recruiter_limit.deadline - 5:
+                            recruiter_limit.limit_reached = True
+                            await stop_response()
+                            turn = {'start_sample': None, 'end_sample': recording._written_samples,
+                                    'listen_finished': False, 'recognized_text': None,
+                                    'reply_text': 'К сожалению, наше время закончилось. До свидания.',
+                                    'reply_drained': False, 'reply_interrupted': False}
+                            if trace is not None:
+                                trace.append(turn)
+                                save_trace()
+                            await play(Path(os.environ['SIP_RECRUITER_FAREWELL_PCM']).read_bytes())
+                            turn['reply_drained'] = True
+                            save_trace()
+                            return
                         if not done:
                             if speaking:
                                 recognition.finish_utterance()

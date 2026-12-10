@@ -10,6 +10,75 @@ from sip_audio_service.call import run_call
 from sip_audio_service.dialog import DialogLLMSettings, InterviewSettings, InterviewSlot
 
 
+@pytest.mark.parametrize('hang', [False, True])
+def test_recruiter_deadline_interrupts_active_response_and_farewell(tmp_path, monkeypatch, hang):
+    from sip_audio_service.call import RecruiterDeadline, recruiter_deadline
+
+    async def exercise():
+        loop = asyncio.get_running_loop()
+        events = asyncio.Queue()
+        events.put_nowait(('speech', {'start_sample': 0}))
+        events.put_nowait(('final', {'end_sample': 160, 'text': 'алло'}))
+        cancelled = asyncio.Event()
+        played = []
+
+        class Recognition:
+            def __init__(self, *args, **kwargs): pass
+            async def next_event(self): return await events.get()
+            async def close(self): pass
+
+        class Classifier:
+            def __init__(self, *args): pass
+            async def classify(self, text, **kwargs):
+                try:
+                    await asyncio.Future()
+                finally:
+                    cancelled.set()
+
+        class Worker:
+            async def queue_frame(self, frame): pass
+            async def flush_pipeline(self, **kwargs): return True
+
+        async def queue_pcm(worker, worker_task, pcm):
+            played.append(pcm)
+            if hang:
+                await asyncio.Future()
+            return 0
+
+        settings = InterviewSettings('Компания', 'инженера', InterviewSlot('в четверг', 'В четверг'), 'key')
+        dialog = DialogLLMSettings('http://unused', 'model', 'key', interview=settings)
+        echo = record_echo.RecordEcho(SimpleNamespace(input=FrameProcessor, output=FrameProcessor),
+                                      'ws://unused', ('http://unused', settings.greeting), dialog)
+        echo.worker = Worker()
+        echo.worker_task = loop.create_future()
+        farewell = tmp_path / 'farewell.pcm'
+        farewell.write_bytes(b'\1\0' * 160)
+        monkeypatch.setenv('SIP_RECRUITER_FAREWELL_PCM', str(farewell))
+        monkeypatch.setattr(record_echo, 'GigaAMStream', Recognition)
+        monkeypatch.setattr(record_echo, 'Jev', Classifier)
+        monkeypatch.setattr(record_echo, '_queue_pcm', queue_pcm)
+        monkeypatch.setattr(record_echo, '_REMINDER_ECHO_TAIL_SECONDS', 0)
+        limit = RecruiterDeadline(loop.time() + 5.05)
+        token = recruiter_deadline.set(limit)
+        trace = []
+        try:
+            async def drain(): pass
+            task = asyncio.create_task(echo._run_dialog(
+                record_echo._WavRecording(tmp_path / 'input.wav', None), 10, drain, trace, lambda *args: None))
+            if hang:
+                with pytest.raises(TimeoutError):
+                    await asyncio.wait_for(task, 0.2)
+            else:
+                await asyncio.wait_for(task, 0.2)
+            assert cancelled.is_set()
+            assert limit.limit_reached
+            assert played == [farewell.read_bytes()]
+            assert trace[-1]['reply_drained'] is not hang
+        finally:
+            recruiter_deadline.reset(token)
+            echo.worker_task.cancel()
+    asyncio.run(exercise())
+
 @pytest.mark.parametrize('mode', ['silence', 'empty_stt', 'speech'])
 def test_interview_waits_for_an_answer_before_greeting(tmp_path, monkeypatch, mode):
     async def exercise():

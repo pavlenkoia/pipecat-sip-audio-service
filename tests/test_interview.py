@@ -68,6 +68,149 @@ async def deliver(controller, text):
     controller.delivered(reply)
     return reply
 
+def test_recruiter_repeated_questions_across_other_questions():
+    async def exercise():
+        controller, model = make_interview()
+        intents = {'условия': 'conditions', 'вакансия': 'conditions', 'работа': 'conditions',
+                   'номер': 'other_question', 'контакт': 'other_question'}
+        async def classify(text, **kwargs):
+            return intents.get(text, 'unknown')
+        async def compare(text, questions):
+            return {'номер': 'different', 'вакансия': 'q0', 'контакт': 'q1', 'работа': 'q0'}[text]
+        model.classify = classify
+        controller.question_classifier = compare
+        for question in ('условия', 'номер', 'вакансия', 'контакт'):
+            reply = await deliver(controller, question)
+            assert not reply.terminal
+        reply = await controller.reply('работа')
+        assert reply.terminal
+        assert controller.result['outcome'] == 'repeated_dialogue'
+    asyncio.run(exercise())
+
+
+def test_recruiter_intermediary_before_greeting():
+    async def exercise():
+        controller, model = make_interview()
+        async def classify(text, **kwargs):
+            return 'intermediary'
+        model.classify = classify
+        reply = await controller.reply('Абонент не может ответить, я его помощник')
+        assert reply.terminal and reply.text == 'Спасибо за ответ. До свидания.'
+        assert controller.result['outcome'] == 'intermediary'
+    asyncio.run(exercise())
+
+@pytest.mark.parametrize(('choice', 'probability', 'status', 'expected'), [
+    ('intermediary', .8, 200, 'intermediary'),
+    ('intermediary', .79, 200, 'unconfirmed'),
+    ('intermediary', .99, 401, 'unconfirmed'),
+    ('bot_identity', .99, 200, 'unconfirmed'),
+    ('unknown', .99, 200, 'unconfirmed'),
+])
+def test_recruiter_intermediary_requires_confident_jev(monkeypatch, choice, probability, status, expected):
+    from aiohttp import ClientSession, web
+    from aiohttp.test_utils import TestServer
+    from sip_audio_service import dialog
+    from sip_audio_service.interview import RECRUITER_CHOICE, INTERVIEW_CHOICE
+
+    async def exercise():
+        async def classify(request):
+            if status != 200:
+                return web.Response(status=status)
+            return web.json_response({'answers': {'intent': {
+                'type': 'choice', 'choice': choice, 'probabilities': {choice: probability},
+            }}})
+        app = web.Application()
+        app.router.add_post('/jev', classify)
+        async with TestServer(app) as server, ClientSession() as http:
+            monkeypatch.setattr(dialog, '_JEV_ENDPOINT', str(server.make_url('/jev')))
+            controller, _ = make_interview()
+            controller.jev = dialog.Jev(http, 'key', RECRUITER_CHOICE)
+            reply = await controller.reply('Абонент не отвечает, передать ему трубку?')
+            assert controller.result['outcome'] == expected
+            assert reply.terminal == (expected == 'intermediary')
+        assert 'intermediary' not in INTERVIEW_CHOICE.criteria
+    asyncio.run(exercise())
+
+
+def test_question_history_resets_only_on_progress():
+    async def exercise():
+        controller, model = make_interview()
+        async def compare(text, questions):
+            return 'unknown'
+        controller.question_classifier = compare
+        await invited(controller)
+        await deliver(controller, 'условия')
+        await deliver(controller, 'условия')
+        assert controller.questions == [('условия', 1)]
+        await deliver(controller, 'нет')
+        assert controller.questions == []
+        await deliver(controller, 'условия')
+        await deliver(controller, 'вторник')
+        assert controller.questions == []
+        await deliver(controller, 'условия')
+        await deliver(controller, 'после трёх')
+        assert controller.questions == []
+    asyncio.run(exercise())
+
+
+def test_recruiter_does_not_overwrite_agreement():
+    async def exercise():
+        controller, model = make_interview()
+        await invited(controller)
+        await deliver(controller, 'да')
+        before = dict(controller.result)
+        async def classify(text, **kwargs):
+            return 'intermediary'
+        model.classify = classify
+        await controller.reply('передам трубку')
+        assert controller.result == before
+    asyncio.run(exercise())
+
+def test_question_comparison_uses_confidence_and_specific_representatives(monkeypatch):
+    from aiohttp import ClientSession, web
+    from aiohttp.test_utils import TestServer
+    from sip_audio_service import dialog
+    from sip_audio_service.interview import question_choice
+
+    async def exercise():
+        result = {'choice': 'q0', 'probability': .79}
+        async def classify(request):
+            payload = await request.json()
+            criteria = payload['questions']['intent']['criteria']
+            assert criteria['q0'] == 'Какая оплата?'
+            assert criteria['q1'] == 'Какой график?'
+            return web.json_response({'answers': {'intent': {'type': 'choice',
+                'choice': result['choice'], 'probabilities': {result['choice']: result['probability']}}}})
+        app = web.Application()
+        app.router.add_post('/jev', classify)
+        async with TestServer(app) as server, ClientSession() as http:
+            monkeypatch.setattr(dialog, '_JEV_ENDPOINT', str(server.make_url('/jev')))
+            model = dialog.Jev(http, 'key', question_choice([('Какая оплата?', 1), ('Какой график?', 1)]))
+            assert await model.classify('Расскажите о зарплате', phase='comparison', last_question=None) == 'unknown'
+            result['probability'] = .8
+            assert await model.classify('Расскажите о зарплате', phase='comparison', last_question=None) == 'q0'
+            result.update(choice='q1', probability=.9)
+            assert await model.classify('В какое время работать?', phase='comparison', last_question=None) == 'q1'
+    asyncio.run(exercise())
+
+
+def test_question_history_is_bounded_and_unknown_does_not_add():
+    async def exercise():
+        controller, model = make_interview()
+        async def classify(text, **kwargs):
+            return 'conditions'
+        async def compare(text, questions):
+            return 'unknown' if text == 'непонятно' else 'different'
+        model.classify = classify
+        controller.question_classifier = compare
+        for index in range(25):
+            await deliver(controller, f'вопрос {index}')
+        assert len(controller.questions) == 20
+        await deliver(controller, 'непонятно')
+        assert len(controller.questions) == 20
+        assert controller.result['outcome'] == 'unconfirmed'
+    asyncio.run(exercise())
+
 
 async def invited(controller):
     offer = await deliver(controller, 'да')

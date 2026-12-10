@@ -361,11 +361,22 @@ def test_corrupt_result_does_not_expose_temporary_path(tmp_path):
         call3._result(tmp_path)
 
 
+@pytest.mark.parametrize(('outcome', 'message'), [
+    ('intermediary', 'Ответил посредник'),
+    ('repeated_dialogue', 'Диалог повторяется'),
+])
+def test_recruiter_terminal_outcomes(tmp_path, outcome, message):
+    _save_result(tmp_path, outcome=outcome)
+    assert call3._result(tmp_path) == (message, None)
+
+
 def test_structured_recruiter_call_marks_before_originate(setup_call, tmp_path, monkeypatch):
     from sip_audio_service import recruiter_call
 
     processes = []
     def start(*args, **kwargs):
+        assert kwargs['env']['SIP_RECRUITER_CALL'] == '1'
+        assert Path(kwargs['env']['SIP_RECRUITER_FAREWELL_PCM']).read_bytes() == b'\x01\x00' * 160
         process = FakeProcess(*args, **kwargs)
         processes.append(process)
         return process
@@ -387,6 +398,8 @@ def test_structured_recruiter_call_marks_before_originate(setup_call, tmp_path, 
     values = processes[0].config['scenario']['dialog_llm']['interview']
     assert values['slot'] == {'offer': 'в четверг', 'confirmation': 'в четверг'}
     assert values['greeting'] == 'Приглашение?'
+    assert processes[0].config['scenario']['call_timeout_seconds'] == 180
+    assert 'call_timeout_seconds' not in yaml.safe_load(setup_call.read_text())['scenario']
     assert (tmp_path / 'private' / 'greeting.pcm').read_bytes() == b'\x01\x00' * 160
 
 def test_greeting_synthesis_failure_prevents_dial(setup_call, tmp_path, monkeypatch):
@@ -398,6 +411,23 @@ def test_greeting_synthesis_failure_prevents_dial(setup_call, tmp_path, monkeypa
     monkeypatch.setattr(record_echo, '_fetch_silero_prompt', fail)
     monkeypatch.setattr(call3, 'originate', lambda *a, **kw: pytest.fail('dialed'))
     with pytest.raises(recruiter_call.CallError, match='аудио приветствия'):
+        recruiter_call.run_call(
+            config_path=setup_call, credentials=tmp_path / 'ami.json', sip_port=53305,
+            artifact=tmp_path / 'private', phone='+712345',
+            before_originate=lambda: pytest.fail('marked calling'))
+
+
+def test_farewell_synthesis_failure_prevents_dial(setup_call, tmp_path, monkeypatch):
+    from sip_audio_service import recruiter_call, record_echo
+
+    async def synthesize(url, text):
+        if text == 'К сожалению, наше время закончилось. До свидания.':
+            raise RuntimeError('unavailable')
+        return b'\x01\x00' * 160
+
+    monkeypatch.setattr(record_echo, '_fetch_silero_prompt', synthesize)
+    monkeypatch.setattr(call3, 'originate', lambda *a, **kw: pytest.fail('dialed'))
+    with pytest.raises(recruiter_call.CallError, match='аудио прощания'):
         recruiter_call.run_call(
             config_path=setup_call, credentials=tmp_path / 'ami.json', sip_port=53305,
             artifact=tmp_path / 'private', phone='+712345',
