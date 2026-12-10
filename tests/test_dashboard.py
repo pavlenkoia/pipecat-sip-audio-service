@@ -16,7 +16,7 @@ def test_dashboard(tmp_path):
         root = tmp_path / 'artifacts'
         queue = Queue(db)
         ids = [queue.create(str(i), 'interview', '+123456', 'Компания <x>', 'Вакансия',
-                            '2099-01-01T12:00:00+03:00')['id'] for i in range(51)]
+                            '2099-01-01T12:00:00+03:00', 'улица Мира, дом 99б')['id'] for i in range(51)]
         dialogue = [{'speaker': 'caller', 'text': '<script>', 'recognized': True},
                     {'speaker': 'bot', 'text': 'Ответ', 'attempted': False, 'drained': False}]
         with queue.connect() as connection:
@@ -41,6 +41,7 @@ def test_dashboard(tmp_path):
             assert [c['id'] for c in second['calls']] == [ids[0]] and not second['has_next']
             detail = await (await client.get('/api/calls/' + ids[-1])).json()
             assert detail['request']['phone'] == '+123456' and detail['request']['organization'] == 'Компания <x>'
+            assert detail['request']['interview_location'] == 'улица Мира, дом 99б'
             assert detail['outcome'] == 'proposed_time' and detail['proposed_time'] == 'завтра'
             assert detail['error_code'] == 'failure' and detail['error_message'] == 'ошибка' and detail['dialogue'] == dialogue
             for page in ('0', '-1', 'a', '1.5'):
