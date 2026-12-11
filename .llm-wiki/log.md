@@ -1,5 +1,13 @@
 # Log
 
+- 2026-12-11T07:44:02Z — [восстановлены доступные записи](/notes/conversation-recording-gaps.md), исходные стереофайлы сохранены (`raw/dashboard-recordings-recovery-2026-12-11.md`).
+
+- 2026-12-11T07:38:37Z — [выявлен старый кеш аудиоплеера](/notes/conversation-recording-gaps.md) после замены записи (`raw/dashboard-stale-audio-2026-12-11.md`).
+
+- 2026-12-11T07:22:01Z — исправлена непрерывность новых записей обеих сторон ([заметка](/notes/conversation-recording-gaps.md), `raw/conversation-recording-continuity-2026-12-11.md`).
+
+- 2026-12-11T07:22:01Z — [выявлены разрывы в записи голоса бота](/notes/conversation-recording-gaps.md) при сравнении с исходным приветствием (`raw/conversation-recording-gaps-2026-12-11.md`).
+
 - 2026-12-10T11:54:55Z — [исправлен длинный MCP-срок](/notes/interview-invitation.md), полученный из ISO-времени с микросекундами (`raw/mcp-long-spoken-time-2026-12-10.md`).
 
 - 2026-12-10T11:48:04Z — [диагностика отказа приглашения](/notes/interview-invitation.md) сохраняется приватно для новых заданий (`raw/mcp-invitation-diagnostics-decision-2026-12-10.md`).

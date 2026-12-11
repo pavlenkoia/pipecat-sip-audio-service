@@ -189,7 +189,7 @@ class _RecordEchoProcessor(FrameProcessor):
             if self.recording is not None:
                 pcm = self.recording.write_frame(frame)
                 if pcm is not None and self.conversation is not None:
-                    self.conversation.write(pcm, 0, self.conversation.clock() - len(pcm) / (_SAMPLE_RATE * 2))
+                    self.conversation.write_input(pcm, self.conversation.clock())
                 if pcm is not None:
                     for transcription in self.transcriptions:
                         transcription.send(pcm)

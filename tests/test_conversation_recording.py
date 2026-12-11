@@ -1,4 +1,5 @@
 import asyncio
+import struct
 import wave
 from types import SimpleNamespace
 
@@ -78,4 +79,37 @@ def test_input_and_output_processors_record_both_sides_without_changing_input(tm
             assert wav.readframes(2) == pcm([100, 300, 200, 400])
         with wave.open(str(recording_path), 'rb') as wav:
             assert wav.readframes(2) == pcm([100, 200])
+    asyncio.run(run())
+
+
+def test_recording_keeps_queued_frames_contiguous_and_preserves_pauses(tmp_path):
+    async def run():
+        now = [10.0]
+        path = tmp_path / 'conversation.wav'
+        info = SimpleNamespace(tx_sample_rate=8000, tx_channels=1, tx_buffered=320)
+        processor = OutputRecordingProcessor(lambda: info)
+        async def push(frame, direction):
+            pass
+        processor.push_frame = push
+        with ConversationRecording(path, clock=lambda: now[0]) as recording:
+            processor.recording = recording
+            for index in range(3):
+                now[0] = 10.0 + index * 0.021
+                info.tx_buffered = 320 * (index + 1)
+                recording.write_input(pcm([100 + index] * 160), now[0] + 0.02)
+                await processor.process_frame(OutputAudioRawFrame(
+                    audio=pcm([200 + index] * 160), sample_rate=8000, num_channels=1),
+                    FrameDirection.DOWNSTREAM)
+            now[0] = 10.5
+            info.tx_buffered = 320
+            recording.write_input(pcm([103] * 160), now[0] + 0.02)
+            await processor.process_frame(OutputAudioRawFrame(
+                audio=pcm([203] * 160), sample_rate=8000, num_channels=1),
+                FrameDirection.DOWNSTREAM)
+        with wave.open(str(path), 'rb') as wav:
+            data = wav.readframes(wav.getnframes())
+        samples = list(struct.iter_unpack('<hh', data))
+        assert samples[:480] == ([(100, 200)] * 160 + [(101, 201)] * 160 + [(102, 202)] * 160)
+        assert samples[480:4000] == [(0, 0)] * 3520
+        assert samples[4000:4160] == [(103, 203)] * 160
     asyncio.run(run())

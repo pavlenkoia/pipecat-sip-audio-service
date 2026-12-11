@@ -22,6 +22,9 @@ class ConversationRecording:
         self.start = None
         self.file = None
         self.frames = 0
+        self.input_end = None
+        self.input_arrival = None
+        self.output_end = None
 
     def __enter__(self):
         fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
@@ -52,10 +55,26 @@ class ConversationRecording:
         self.file.write(samples)
         self.frames = max(self.frames, sample_offset + count)
 
+    def write_input(self, pcm: bytes, arrival: float):
+        duration = len(pcm) / (2 * _RATE)
+        start = arrival - duration
+        if self.input_arrival is not None and arrival - self.input_arrival < duration + 0.1:
+            start = self.input_end
+        self.write(pcm, 0, start)
+        self.input_end = start + duration
+        self.input_arrival = arrival
+
+    def write_output(self, pcm: bytes, start: float, queued: bool):
+        if queued and self.output_end is not None:
+            start = self.output_end
+        self.write(pcm, 1, start)
+        self.output_end = start + len(pcm) / (2 * _RATE)
+
     def truncate_future(self):
         """Remove unsent bot samples when the SIP transmit queue is interrupted."""
         if self.file is None:
             return
+        self.output_end = None
         start = max(0, round((self.clock() - self.start) * _RATE))
         while start < self.frames:
             count = min(65536, self.frames - start)
@@ -98,5 +117,5 @@ class OutputRecordingProcessor(FrameProcessor):
             if info is not None and info.tx_sample_rate:
                 buffered_seconds = info.tx_buffered / (info.tx_sample_rate * (info.tx_channels or 1) * 2)
                 start = self.recording.clock() + max(0, buffered_seconds - len(frame.audio) / (2 * _RATE))
-                self.recording.write(frame.audio, 1, start)
+                self.recording.write_output(frame.audio, start, buffered_seconds > len(frame.audio) / (2 * _RATE))
         await self.push_frame(frame, direction)
