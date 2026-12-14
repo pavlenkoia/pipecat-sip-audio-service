@@ -1,5 +1,7 @@
 # Log
 
+- 2026-12-14T12:38:42Z — [проверены архивные автоответчики Jev](/concepts/jev-intent-classification.md), зафиксированы ограничения (`raw/recruiter-intermediary-archive-check-2026-12-14.md`).
+
 - 2026-12-14T12:32:01Z — [ограничена неопределённость MCP-рекрутера](/concepts/jev-intent-classification.md) после зацикливания (`raw/recruiter-uncertain-loop-2026-12-14.md`).
 
 - 2026-12-14T12:27:20Z — [уточнена классификация посредника Jev](/concepts/jev-intent-classification.md) по двум звонкам (`raw/recruiter-intermediary-jev-2026-12-14.md`).
