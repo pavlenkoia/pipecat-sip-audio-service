@@ -99,6 +99,57 @@ def test_recruiter_intermediary_before_greeting():
         assert controller.result['outcome'] == 'intermediary'
     asyncio.run(exercise())
 
+@pytest.mark.parametrize('uncertain', [
+    'Когда освободятся, с вами свяжутся и уточнят информацию. Есть ещё какое-то сообщение для абонента?',
+    'неразборчиво',
+    None,
+    '',
+])
+def test_recruiter_stops_after_three_uncertain_turns(uncertain):
+    async def exercise():
+        controller, _ = make_interview()
+        controller.question_classifier = lambda text, questions: None
+        await deliver(controller, 'алло')
+        await deliver(controller, 'другой день')
+        for _ in range(2):
+            reply = await deliver(controller, uncertain)
+            assert not reply.terminal
+        reply = await controller.reply(uncertain)
+        assert reply.terminal
+        assert reply.text == 'Не удалось согласовать время. Спасибо за разговор. До свидания.'
+        assert controller.result['outcome'] == 'unconfirmed'
+        assert controller.result['slot'] is None
+    asyncio.run(exercise())
+
+
+def test_recruiter_uncertainty_resets_after_clear_answer():
+    async def exercise():
+        controller, _ = make_interview()
+        controller.question_classifier = lambda text, questions: None
+        await deliver(controller, 'алло')
+        await deliver(controller, 'непонятно')
+        await deliver(controller, 'непонятно')
+        await deliver(controller, 'другой день')
+        await deliver(controller, 'непонятно')
+        await deliver(controller, 'непонятно')
+        await deliver(controller, 'вторник')
+        await deliver(controller, 'после трёх')
+        await deliver(controller, 'да')
+        assert controller.result['outcome'] == 'proposed_time'
+    asyncio.run(exercise())
+
+def test_recruiter_does_not_count_before_question_is_delivered():
+    async def exercise():
+        controller, _ = make_interview()
+        controller.question_classifier = lambda text, questions: None
+        await controller.reply('алло')
+        for _ in range(4):
+            reply = await controller.reply('непонятно')
+            assert not reply.terminal
+        assert controller.uncertain_turns == 0
+    asyncio.run(exercise())
+
+
 @pytest.mark.parametrize(('choice', 'probability', 'status', 'expected'), [
     ('intermediary', .8, 200, 'intermediary'),
     ('intermediary', .79, 200, 'unconfirmed'),

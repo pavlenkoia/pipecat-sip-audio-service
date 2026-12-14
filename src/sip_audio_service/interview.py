@@ -47,11 +47,18 @@ INTERVIEW_CHOICE = ChoiceSpec(
 )
 
 RECRUITER_CHOICE = ChoiceSpec(
-    instructions=INTERVIEW_CHOICE.instructions + (
-        ' Посредник явно отвечает вместо отсутствующего кандидата, даже если предлагает передать трубку. '
-        'Не считай посредником вопрос о роботе, сомнение, приветствие или ошибочный номер.'),
+    instructions=(
+        'Определи, говорит ли кандидат лично. Если звонок принимает помощник или иное лицо за кандидата, '
+        'выбери intermediary. Все реплики, в которых собеседник сообщает о недоступности абонента или '
+        'предлагает передать ему информацию, относятся к intermediary, в том числе вопрос и приветствие. '
+        'Это не busy и не other_question. Если человек лично говорит о своей занятости, это busy. '
+        'Не считай посредником ошибочный номер, обычное приветствие или вопрос о роботе. '
+        + INTERVIEW_CHOICE.instructions
+    ),
     criteria={**INTERVIEW_CHOICE.criteria,
-              'intermediary': 'Автоответчик, голосовой помощник, секретарь или родственник явно сообщает, что кандидат не отвечает лично, включая предложение передать ему трубку.'},
+              'intermediary': 'Голосовой помощник, автоответчик или человек отвечает вместо кандидата: сообщает, что абонент недоступен, предлагает передать абоненту звонок, сообщение или информацию. Такой ответ является посредником независимо от того, задан ли вопрос.',
+              'busy': 'Собеседник лично сообщает, что ему сейчас неудобно говорить; не сообщение о недоступности другого лица.',
+              'other_question': 'Кандидат задаёт другой вопрос. Не вопрос помощника, который предлагает передать информацию абоненту.'},
     decisive=INTERVIEW_CHOICE.decisive | {'intermediary'},
     timeout_seconds=2,
     max_attempts=3,
@@ -82,6 +89,7 @@ class Interview:
         self.jev = jev
         self.question_classifier = question_classifier
         self.questions: list[tuple[str, int]] = []
+        self.uncertain_turns = 0
         self.state = 'opening'
         self.last_question: str | None = None
         self.period: str | None = None
@@ -177,6 +185,15 @@ class Interview:
             return GuidedReply(endings[intent], terminal=True)
         if self.state == 'opening':
             return self._question(self.settings.greeting, 'offer')
+        if (self.question_classifier is not None and self.state != 'settled'
+                and self._pending is None):
+            if intent in {'unknown', 'unclear_speech'}:
+                self.uncertain_turns += 1
+                if self.uncertain_turns >= 3:
+                    return GuidedReply('Не удалось согласовать время. Спасибо за разговор. До свидания.',
+                                       terminal=True)
+            else:
+                self.uncertain_turns = 0
         if text is not None and not text.strip() and self._pending is None:
             return self._ask_to_repeat()
         if intent in {'location_question', 'location_time_question'}:

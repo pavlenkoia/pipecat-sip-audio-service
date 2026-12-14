@@ -1,5 +1,9 @@
 # Log
 
+- 2026-12-14T12:32:01Z — [ограничена неопределённость MCP-рекрутера](/concepts/jev-intent-classification.md) после зацикливания (`raw/recruiter-uncertain-loop-2026-12-14.md`).
+
+- 2026-12-14T12:27:20Z — [уточнена классификация посредника Jev](/concepts/jev-intent-classification.md) по двум звонкам (`raw/recruiter-intermediary-jev-2026-12-14.md`).
+
 - 2026-12-11T07:44:02Z — [восстановлены доступные записи](/notes/conversation-recording-gaps.md), исходные стереофайлы сохранены (`raw/dashboard-recordings-recovery-2026-12-11.md`).
 
 - 2026-12-11T07:38:37Z — [выявлен старый кеш аудиоплеера](/notes/conversation-recording-gaps.md) после замены записи (`raw/dashboard-stale-audio-2026-12-11.md`).
