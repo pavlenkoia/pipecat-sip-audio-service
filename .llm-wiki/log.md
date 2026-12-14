@@ -1,5 +1,7 @@
 # Log
 
+- 2026-12-14T14:09:05Z — [приоритет речи собеседника в MCP](/notes/recruiter-speech-overlap.md) по отзыву о перебивании (`raw/recruiter-no-speech-overlap-2026-12-14.md`).
+
 - 2026-12-14T12:38:42Z — [проверены архивные автоответчики Jev](/concepts/jev-intent-classification.md), зафиксированы ограничения (`raw/recruiter-intermediary-archive-check-2026-12-14.md`).
 
 - 2026-12-14T12:32:01Z — [ограничена неопределённость MCP-рекрутера](/concepts/jev-intent-classification.md) после зацикливания (`raw/recruiter-uncertain-loop-2026-12-14.md`).

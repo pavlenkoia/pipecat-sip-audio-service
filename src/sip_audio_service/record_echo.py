@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import ExitStack
+import copy
 import asyncio
 import json
 import logging
@@ -389,6 +390,68 @@ class RecordEcho:
         prepared_greeting = Path(prepared_greeting_path).read_bytes() if prepared_greeting_path else None
         loop = asyncio.get_running_loop()
         recruiter_limit = recruiter_deadline.get()
+        mcp_interview = recruiter_limit is not None and self.dialog_llm.interview is not None
+        response_snapshot = None
+        response_text = None
+        response_playing = False
+        continuation = []
+
+        def restore_response() -> None:
+            nonlocal response_snapshot
+            if response_snapshot is not None:
+                reminder.__dict__.update(response_snapshot)
+                response_snapshot = None
+
+        def start_answer(text: str | None) -> None:
+            nonlocal response, response_snapshot, response_text, response_playing
+            response_text = text
+            response_playing = False
+            if mcp_interview:
+                response_snapshot = copy.deepcopy({
+                    key: value for key, value in reminder.__dict__.items()
+                    if key not in ('settings', 'conversation', 'jev', 'question_classifier')
+                })
+            response = asyncio.create_task(answer(text))
+
+        async def output_boundary() -> None:
+            if mcp_interview:
+                # Let the recognition event traverse its nested queue waiter first.
+                await asyncio.wait((event,), timeout=0.01)
+                if event.done():
+                    await asyncio.Future()
+
+        async def recruiter_farewell() -> None:
+            nonlocal turn
+            await asyncio.wait((event,), timeout=min(0.01, max(0, recruiter_limit.deadline - loop.time())))
+            if speaking or event.done() or loop.time() >= recruiter_limit.deadline:
+                return
+            turn = {'start_sample': None, 'end_sample': recording._written_samples,
+                    'listen_finished': False, 'recognized_text': None,
+                    'reply_text': 'К сожалению, наше время закончилось. До свидания.',
+                    'reply_drained': False, 'reply_interrupted': False}
+            if trace is not None:
+                trace.append(turn)
+                save_trace()
+            farewell = asyncio.create_task(play(Path(os.environ['SIP_RECRUITER_FAREWELL_PCM']).read_bytes()))
+            try:
+                done, _ = await asyncio.wait(
+                    (event, farewell), timeout=max(0, recruiter_limit.deadline - loop.time()),
+                    return_when=asyncio.FIRST_COMPLETED)
+                if event in done or farewell not in done:
+                    farewell.cancel()
+                    await asyncio.gather(farewell, return_exceptions=True)
+                    await self.worker.queue_frame(InterruptionFrame())
+                    if self.output_recording.recording is not None:
+                        self.output_recording.recording.truncate_future()
+                else:
+                    await farewell
+                    turn['reply_drained'] = True
+                    save_trace()
+            finally:
+                if not farewell.done():
+                    farewell.cancel()
+                    await asyncio.gather(farewell, return_exceptions=True)
+
 
         def save_trace() -> None:
             if trace is not None:
@@ -404,13 +467,17 @@ class RecordEcho:
             if response is not None:
                 response.cancel()
                 await asyncio.gather(response, return_exceptions=True)
+                if mcp_interview:
+                    restore_response()
+                    save_result()
                 response = None
                 if salutation is not None:
                     await salutation
                 await self.worker.queue_frame(InterruptionFrame())
                 if self.output_recording.recording is not None:
                     self.output_recording.recording.truncate_future()
-                await _flush_output(self.worker, self.worker_task)
+                if not mcp_interview:
+                    await _flush_output(self.worker, self.worker_task)
                 if turn is not None:
                     turn['reply_interrupted'] = True
                     save_trace()
@@ -427,7 +494,9 @@ class RecordEcho:
 
             async def say(text: str) -> None:
                 spoken_text = for_speech(text) if self.dialog_llm.interview is not None else text
-                await play(await _fetch_silero_prompt(silero_url, spoken_text))
+                pcm = await _fetch_silero_prompt(silero_url, spoken_text)
+                await output_boundary()
+                await play(pcm)
 
             async def announce_wait(phrase: str = 'Одну минуту.') -> None:
                 nonlocal wait_announced
@@ -464,6 +533,7 @@ class RecordEcho:
 
             async def answer(text: str | None):
                 nonlocal salutation
+                nonlocal response_playing
                 nonlocal wait_announced
                 wait_announced = False
                 if reminder_settings is not None:
@@ -505,6 +575,8 @@ class RecordEcho:
                                 notice_task.cancel()
                                 await asyncio.gather(notice_task, return_exceptions=True)
                             notice_task = None
+                        await output_boundary()
+                        response_playing = True
                         await play(pcm)
                     else:
                         await say(reply)
@@ -529,7 +601,7 @@ class RecordEcho:
                 self.processor.recording = recording
                 self.processor.transcriptions = (recognition,)
                 if not opening:
-                    response = asyncio.create_task(answer(None))
+                    start_answer(None)
                 try:
                     while True:
                         waiters = (event, response) if response is not None else (event,)
@@ -543,16 +615,19 @@ class RecordEcho:
                         if recruiter_limit is not None and loop.time() >= recruiter_limit.deadline - 5:
                             recruiter_limit.limit_reached = True
                             await stop_response()
-                            turn = {'start_sample': None, 'end_sample': recording._written_samples,
-                                    'listen_finished': False, 'recognized_text': None,
-                                    'reply_text': 'К сожалению, наше время закончилось. До свидания.',
-                                    'reply_drained': False, 'reply_interrupted': False}
-                            if trace is not None:
-                                trace.append(turn)
+                            if mcp_interview:
+                                await recruiter_farewell()
+                            else:
+                                turn = {'start_sample': None, 'end_sample': recording._written_samples,
+                                        'listen_finished': False, 'recognized_text': None,
+                                        'reply_text': 'К сожалению, наше время закончилось. До свидания.',
+                                        'reply_drained': False, 'reply_interrupted': False}
+                                if trace is not None:
+                                    trace.append(turn)
+                                    save_trace()
+                                await play(Path(os.environ['SIP_RECRUITER_FAREWELL_PCM']).read_bytes())
+                                turn['reply_drained'] = True
                                 save_trace()
-                            await play(Path(os.environ['SIP_RECRUITER_FAREWELL_PCM']).read_bytes())
-                            turn['reply_drained'] = True
-                            save_trace()
                             return
                         if not done:
                             if speaking:
@@ -568,8 +643,7 @@ class RecordEcho:
                             if interview_settings is not None and reminder.state == 'settled':
                                 return
                             if reminder is not None:
-                                response = asyncio.create_task(answer(
-                                    None if opening or interview_settings is not None else ''))
+                                start_answer(None if opening or interview_settings is not None else '')
                                 opening = False
                                 deadline = None
                                 continue
@@ -577,6 +651,10 @@ class RecordEcho:
                         # Onset wins a race with output completion: never commit stale audio.
                         if event in done:
                             kind, data = event.result()
+                            if mcp_interview and response is not None and kind == 'speech':
+                                if not response_playing and response_text:
+                                    continuation.append(response_text)
+                                await stop_response()
                             if reminder is not None and response is not None:
                                 if trace is not None and interview_settings is not None:
                                     trace.append({'event': 'speech_ignored_during_response', 'kind': kind, 'data': data})
@@ -616,6 +694,9 @@ class RecordEcho:
                             else:
                                 speaking = False
                                 text = data['text']
+                                if mcp_interview and continuation:
+                                    text = ' '.join(part for part in (*continuation, text) if part and part.strip())
+                                    continuation.clear()
                                 turn.update(end_sample=data['end_sample'], listen_finished=True,
                                             recognized_text=text)
                                 save_trace()
@@ -624,12 +705,13 @@ class RecordEcho:
                                 else:
                                     opening = False
                                     deadline = None
-                                    response = asyncio.create_task(answer(text))
+                                    start_answer(text)
                             event = asyncio.create_task(recognition.next_event())
                         if response is not None and response in done:
                             text, reply, decision = await response
                             if reminder is not None:
                                 reminder.delivered(decision)
+                                response_snapshot = None
                                 save_result()
                             elif text:
                                 conversation.commit_reply(reply)
