@@ -19,6 +19,7 @@ class Model:
                 'понедельник': 'proposed_time', 'в понедельник после трёх': 'proposed_time',
                 'а можно в понедельник?': 'proposed_time',
                 'другой день': 'proposed_time', 'вторник': 'proposed_time',
+                'В пятницу.': 'proposed_time',
                 'после трёх': 'proposed_time', 'после четырёх': 'proposed_time',
                 '6 часов.': 'proposed_time', 'В 6 часов.': 'proposed_time',
                 'на следующей неделе': 'proposed_time', 'на этой неделе': 'proposed_time',
@@ -41,6 +42,7 @@ class Model:
     async def interview_time(self, text, *, question):
         self.extractions.append(text)
         day, time = {'вторник': ('во вторник', None), 'после трёх': (None, 'после трёх'),
+                     'В пятницу.': ('в пятницу', None),
                      'понедельник': ('в понедельник', None),
                      'а можно в понедельник?': ('в понедельник', None),
                      'в понедельник после трёх': ('в понедельник', 'после трёх'),
@@ -110,10 +112,10 @@ def test_recruiter_stops_after_three_uncertain_turns(uncertain):
         controller, _ = make_interview()
         controller.question_classifier = lambda text, questions: None
         await deliver(controller, 'алло')
-        await deliver(controller, 'другой день')
-        for _ in range(2):
-            reply = await deliver(controller, uncertain)
-            assert not reply.terminal
+        assert (await deliver(controller, 'другой день')).text == 'А когда вам было бы удобно?'
+        prefix = 'Извините, не расслышала. ' if uncertain in ('', 'неразборчиво') else ''
+        assert (await deliver(controller, uncertain)).text == prefix + 'Подскажите, какой день вам подходит?'
+        assert (await deliver(controller, uncertain)).text == prefix + 'Назовите, пожалуйста, только день.'
         reply = await controller.reply(uncertain)
         assert reply.terminal
         assert reply.text == 'Не удалось согласовать время. Спасибо за разговор. До свидания.'
@@ -136,6 +138,26 @@ def test_recruiter_uncertainty_resets_after_clear_answer():
         await deliver(controller, 'после трёх')
         await deliver(controller, 'да')
         assert controller.result['outcome'] == 'proposed_time'
+    asyncio.run(exercise())
+
+
+def test_recruiter_recovers_day_and_time_after_bad_recognition():
+    async def exercise():
+        controller, model = make_interview()
+        controller.question_classifier = lambda text, questions: None
+        await invited(controller)
+        await deliver(controller, 'нет')
+        assert (await deliver(controller, 'Нет, ничего.')).text == 'Подскажите, какой день вам подходит?'
+        assert (await deliver(controller, 'Лицо.')).text == 'Назовите, пожалуйста, только день.'
+        assert (await deliver(controller, 'В пятницу.')).text == 'А во сколько?'
+        assert (await deliver(controller, '')).text == 'Извините, не расслышала. Во сколько вам удобно?'
+        assert (await deliver(controller, None)).text == 'Назовите, пожалуйста, только время.'
+        assert (await deliver(controller, 'В 6 часов.')).text == 'В пятницу, в 6 часов. Всё верно?'
+        assert controller.result['outcome'] == 'unconfirmed'
+        await deliver(controller, 'да')
+        assert controller.result['outcome'] == 'proposed_time'
+        assert controller.result['proposed_time'] == 'в пятницу в 6 часов'
+        assert model.extractions == ['В пятницу.', 'В 6 часов.']
     asyncio.run(exercise())
 
 def test_recruiter_does_not_count_before_question_is_delivered():

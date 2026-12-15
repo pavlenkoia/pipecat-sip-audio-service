@@ -192,6 +192,16 @@ class Interview:
                 if self.uncertain_turns >= 3:
                     return GuidedReply('Не удалось согласовать время. Спасибо за разговор. До свидания.',
                                        terminal=True)
+                if self.state == 'collect_time':
+                    if self.day:
+                        question = ('Во сколько вам удобно?' if self.uncertain_turns == 1
+                                    else 'Назовите, пожалуйста, только время.')
+                    else:
+                        question = ('Подскажите, какой день вам подходит?' if self.uncertain_turns == 1
+                                    else 'Назовите, пожалуйста, только день.')
+                    if intent == 'unclear_speech' or (text is not None and not text.strip()):
+                        question = 'Извините, не расслышала. ' + question
+                    return self._question(question)
             else:
                 self.uncertain_turns = 0
         if text is not None and not text.strip() and self._pending is None:
