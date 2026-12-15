@@ -58,18 +58,15 @@ def test_recruiter_deadline_interrupts_active_response_and_farewell(tmp_path, mo
         monkeypatch.setattr(record_echo, 'Jev', Classifier)
         monkeypatch.setattr(record_echo, '_queue_pcm', queue_pcm)
         monkeypatch.setattr(record_echo, '_REMINDER_ECHO_TAIL_SECONDS', 0)
-        limit = RecruiterDeadline(loop.time() + 5.05)
+        monkeypatch.setattr(record_echo, '_RECRUITER_FAREWELL_WINDOW_SECONDS', 0.05)
+        limit = RecruiterDeadline(loop.time() + 0.1)
         token = recruiter_deadline.set(limit)
         trace = []
         try:
             async def drain(): pass
             task = asyncio.create_task(echo._run_dialog(
                 record_echo._WavRecording(tmp_path / 'input.wav', None), 10, drain, trace, lambda *args: None))
-            if hang:
-                with pytest.raises(TimeoutError):
-                    await asyncio.wait_for(task, 0.2)
-            else:
-                await asyncio.wait_for(task, 0.2)
+            await asyncio.wait_for(task, 1)
             assert cancelled.is_set()
             assert limit.limit_reached
             assert played == [farewell.read_bytes()]

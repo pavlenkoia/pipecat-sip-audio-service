@@ -11,8 +11,8 @@ import math
 import os
 import tempfile
 import time
-import wave
 from pathlib import Path
+import wave
 from typing import Callable
 
 from aiohttp import ClientError, ClientSession, ClientTimeout
@@ -49,6 +49,7 @@ _PIPELINE_FLUSH_TIMEOUT_SECONDS = 5.0
 _MAX_PROMPT_BYTES = _SAMPLE_RATE * 2 * 30
 _INTERVIEW_OPENING_WAIT_SECONDS = 10.0
 _INTERVIEW_WAIT_NOTICE_SECONDS = 2.0
+_RECRUITER_FAREWELL_WINDOW_SECONDS = 5
 _REMINDER_ECHO_TAIL_SECONDS = 0.4
 
 logger = logging.getLogger(__name__)
@@ -331,14 +332,13 @@ class RecordEcho:
         silero_prompt: tuple[str, str] | None = None,
         dialog_llm: DialogLLMSettings | None = None,
         xiaozhi_credentials: Path | None = None,
-        audio_info: Callable = lambda: None,
     ) -> None:
         self.gigaam_url = gigaam_url
         self.silero_prompt = silero_prompt
         self.dialog_llm = dialog_llm
         self.xiaozhi_credentials = xiaozhi_credentials
         self.processor = _RecordEchoProcessor()
-        self.output_recording = OutputRecordingProcessor(audio_info)
+        self.output_recording = OutputRecordingProcessor()
         manager = TaskManager()
         self.manager = manager
         self.worker = PipelineWorker(
@@ -391,9 +391,11 @@ class RecordEcho:
         loop = asyncio.get_running_loop()
         recruiter_limit = recruiter_deadline.get()
         mcp_interview = recruiter_limit is not None and self.dialog_llm.interview is not None
+        farewell_at = (recruiter_limit.deadline - _RECRUITER_FAREWELL_WINDOW_SECONDS
+                       if recruiter_limit is not None else None)
         response_snapshot = None
         response_text = None
-        response_playing = False
+        response_started = False
         continuation = []
 
         def restore_response() -> None:
@@ -403,9 +405,9 @@ class RecordEcho:
                 response_snapshot = None
 
         def start_answer(text: str | None) -> None:
-            nonlocal response, response_snapshot, response_text, response_playing
+            nonlocal response, response_snapshot, response_text, response_started
             response_text = text
-            response_playing = False
+            response_started = False
             if mcp_interview:
                 response_snapshot = copy.deepcopy({
                     key: value for key, value in reminder.__dict__.items()
@@ -414,7 +416,7 @@ class RecordEcho:
             response = asyncio.create_task(answer(text))
 
         async def output_boundary() -> None:
-            if mcp_interview:
+            if mcp_interview and not response_started:
                 # Let the recognition event traverse its nested queue waiter first.
                 await asyncio.wait((event,), timeout=0.01)
                 if event.done():
@@ -432,25 +434,19 @@ class RecordEcho:
             if trace is not None:
                 trace.append(turn)
                 save_trace()
-            farewell = asyncio.create_task(play(Path(os.environ['SIP_RECRUITER_FAREWELL_PCM']).read_bytes()))
+            limit = asyncio.timeout_at(recruiter_limit.deadline)
             try:
-                done, _ = await asyncio.wait(
-                    (event, farewell), timeout=max(0, recruiter_limit.deadline - loop.time()),
-                    return_when=asyncio.FIRST_COMPLETED)
-                if event in done or farewell not in done:
-                    farewell.cancel()
-                    await asyncio.gather(farewell, return_exceptions=True)
-                    await self.worker.queue_frame(InterruptionFrame())
-                    if self.output_recording.recording is not None:
-                        self.output_recording.recording.truncate_future()
-                else:
-                    await farewell
-                    turn['reply_drained'] = True
-                    save_trace()
-            finally:
-                if not farewell.done():
-                    farewell.cancel()
-                    await asyncio.gather(farewell, return_exceptions=True)
+                async with limit:
+                    await play(Path(os.environ['SIP_RECRUITER_FAREWELL_PCM']).read_bytes())
+            except TimeoutError:
+                if not limit.expired():
+                    raise
+                await self.worker.queue_frame(InterruptionFrame())
+                if self.output_recording.recording is not None:
+                    self.output_recording.recording.truncate_future()
+            else:
+                turn['reply_drained'] = True
+                save_trace()
 
 
         def save_trace() -> None:
@@ -462,22 +458,23 @@ class RecordEcho:
                 name = 'interview_result.json' if self.dialog_llm.interview is not None else 'reminder_result.json'
                 _save_private_json(recording.path.with_name(name), reminder.result)
 
-        async def stop_response() -> None:
+        async def stop_response(*, superseded: bool = False) -> None:
             nonlocal response
             if response is not None:
                 response.cancel()
                 await asyncio.gather(response, return_exceptions=True)
-                if mcp_interview:
+                if superseded:
                     restore_response()
                     save_result()
                 response = None
                 if salutation is not None:
                     await salutation
-                await self.worker.queue_frame(InterruptionFrame())
-                if self.output_recording.recording is not None:
-                    self.output_recording.recording.truncate_future()
-                if not mcp_interview:
-                    await _flush_output(self.worker, self.worker_task)
+                if not superseded:
+                    await self.worker.queue_frame(InterruptionFrame())
+                    if self.output_recording.recording is not None:
+                        self.output_recording.recording.truncate_future()
+                    if not mcp_interview:
+                        await _flush_output(self.worker, self.worker_task)
                 if turn is not None:
                     turn['reply_interrupted'] = True
                     save_trace()
@@ -485,9 +482,13 @@ class RecordEcho:
         async with ClientSession(timeout=ClientTimeout(total=20)) as http:
 
             async def play(pcm: bytes) -> None:
+                nonlocal response_started
+                response_started = True
                 if await _queue_pcm(self.worker, self.worker_task, pcm):
                     await _flush_output(self.worker, self.worker_task)
                 await drain_output()
+                if self.output_recording.recording is not None:
+                    self.output_recording.recording.finish_output()
                 if reminder is not None:
                     # Let the telephone echo tail pass before accepting a new onset.
                     await asyncio.sleep(_REMINDER_ECHO_TAIL_SECONDS)
@@ -533,7 +534,6 @@ class RecordEcho:
 
             async def answer(text: str | None):
                 nonlocal salutation
-                nonlocal response_playing
                 nonlocal wait_announced
                 wait_announced = False
                 if reminder_settings is not None:
@@ -576,7 +576,6 @@ class RecordEcho:
                                 await asyncio.gather(notice_task, return_exceptions=True)
                             notice_task = None
                         await output_boundary()
-                        response_playing = True
                         await play(pcm)
                     else:
                         await say(reply)
@@ -606,13 +605,12 @@ class RecordEcho:
                     while True:
                         waiters = (event, response) if response is not None else (event,)
                         timeout = None if deadline is None else max(0, deadline - loop.time())
-                        if recruiter_limit is not None:
-                            warning = recruiter_limit.deadline - 5
-                            timeout = max(0, warning - loop.time()) if timeout is None else min(
-                                timeout, max(0, warning - loop.time()))
+                        if farewell_at is not None:
+                            until_farewell = max(0, farewell_at - loop.time())
+                            timeout = until_farewell if timeout is None else min(timeout, until_farewell)
                         done, _ = await asyncio.wait(waiters, timeout=timeout,
                                                      return_when=asyncio.FIRST_COMPLETED)
-                        if recruiter_limit is not None and loop.time() >= recruiter_limit.deadline - 5:
+                        if farewell_at is not None and loop.time() >= farewell_at:
                             recruiter_limit.limit_reached = True
                             await stop_response()
                             if mcp_interview:
@@ -648,13 +646,14 @@ class RecordEcho:
                                 deadline = None
                                 continue
                             return
-                        # Onset wins a race with output completion: never commit stale audio.
+                        # Handle onsets before committing delivery, including during the echo tail.
                         if event in done:
                             kind, data = event.result()
-                            if mcp_interview and response is not None and kind == 'speech':
-                                if not response_playing and response_text:
+                            if (mcp_interview and response is not None and kind == 'speech'
+                                    and not response_started):
+                                if response_text:
                                     continuation.append(response_text)
-                                await stop_response()
+                                await stop_response(superseded=True)
                             if reminder is not None and response is not None:
                                 if trace is not None and interview_settings is not None:
                                     trace.append({'event': 'speech_ignored_during_response', 'kind': kind, 'data': data})

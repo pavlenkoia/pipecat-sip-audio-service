@@ -1,7 +1,6 @@
 import asyncio
 import struct
 import wave
-from types import SimpleNamespace
 
 from pipecat.frames.frames import InputAudioRawFrame, OutputAudioRawFrame
 from pipecat.processors.frame_processor import FrameDirection
@@ -32,12 +31,11 @@ def test_stereo_recording_preserves_overlap_and_partial_on_interruption(tmp_path
     assert path.stat().st_mode & 0o777 == 0o600
 
 
-def test_output_processor_records_accepted_frame_on_transmit_timeline(tmp_path):
+def test_output_processor_records_accepted_frame_on_its_own_timeline(tmp_path):
     async def run():
         now = [2.0]
         path = tmp_path / 'conversation.wav'
-        info = SimpleNamespace(tx_sample_rate=8000, tx_channels=1, tx_buffered=8)
-        processor = OutputRecordingProcessor(lambda: info)
+        processor = OutputRecordingProcessor()
         passed = []
         async def push(frame, direction):
             passed.append(frame)
@@ -48,7 +46,7 @@ def test_output_processor_records_accepted_frame_on_transmit_timeline(tmp_path):
             await processor.process_frame(frame, FrameDirection.DOWNSTREAM)
         assert passed == [frame]
         with wave.open(str(path), 'rb') as wav:
-            assert wav.readframes(wav.getnframes()) == pcm([0, 0, 0, 0, 0, 10, 0, 20])
+            assert wav.readframes(wav.getnframes()) == pcm([0, 10, 0, 20])
     asyncio.run(run())
 
 
@@ -59,8 +57,7 @@ def test_input_and_output_processors_record_both_sides_without_changing_input(tm
         recording_path = tmp_path / 'input.wav'
         result_path = tmp_path / 'conversation.wav'
         incoming = _RecordEchoProcessor()
-        outgoing = OutputRecordingProcessor(lambda: SimpleNamespace(
-            tx_sample_rate=8000, tx_channels=1, tx_buffered=0))
+        outgoing = OutputRecordingProcessor()
         async def push(frame, direction):
             pass
         outgoing.push_frame = push
@@ -86,8 +83,7 @@ def test_recording_keeps_queued_frames_contiguous_and_preserves_pauses(tmp_path)
     async def run():
         now = [10.0]
         path = tmp_path / 'conversation.wav'
-        info = SimpleNamespace(tx_sample_rate=8000, tx_channels=1, tx_buffered=320)
-        processor = OutputRecordingProcessor(lambda: info)
+        processor = OutputRecordingProcessor()
         async def push(frame, direction):
             pass
         processor.push_frame = push
@@ -95,13 +91,12 @@ def test_recording_keeps_queued_frames_contiguous_and_preserves_pauses(tmp_path)
             processor.recording = recording
             for index in range(3):
                 now[0] = 10.0 + index * 0.021
-                info.tx_buffered = 320 * (index + 1)
                 recording.write_input(pcm([100 + index] * 160), now[0] + 0.02)
                 await processor.process_frame(OutputAudioRawFrame(
                     audio=pcm([200 + index] * 160), sample_rate=8000, num_channels=1),
                     FrameDirection.DOWNSTREAM)
+            recording.finish_output()
             now[0] = 10.5
-            info.tx_buffered = 320
             recording.write_input(pcm([103] * 160), now[0] + 0.02)
             await processor.process_frame(OutputAudioRawFrame(
                 audio=pcm([203] * 160), sample_rate=8000, num_channels=1),

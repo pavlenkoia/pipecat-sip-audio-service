@@ -64,11 +64,14 @@ class ConversationRecording:
         self.input_end = start + duration
         self.input_arrival = arrival
 
-    def write_output(self, pcm: bytes, start: float, queued: bool):
-        if queued and self.output_end is not None:
-            start = self.output_end
+    def write_output(self, pcm: bytes):
+        start = self.clock() if self.output_end is None else self.output_end
         self.write(pcm, 1, start)
         self.output_end = start + len(pcm) / (2 * _RATE)
+
+    def finish_output(self):
+        """Start the next phrase at its own time after the transmit queue drains."""
+        self.output_end = None
 
     def truncate_future(self):
         """Remove unsent bot samples when the SIP transmit queue is interrupted."""
@@ -102,10 +105,9 @@ class ConversationRecording:
 class OutputRecordingProcessor(FrameProcessor):
     """Observe frames accepted by the SIP output without changing them."""
 
-    def __init__(self, audio_info):
+    def __init__(self):
         super().__init__()
         self.recording = None
-        self.audio_info = audio_info
 
     async def process_frame(self, frame, direction):
         await super().process_frame(frame, direction)
@@ -113,9 +115,5 @@ class OutputRecordingProcessor(FrameProcessor):
                 and isinstance(frame, OutputAudioRawFrame)):
             if frame.sample_rate != _RATE or frame.num_channels != 1:
                 raise ValueError('recording output must be 8000 Hz mono PCM')
-            info = self.audio_info()
-            if info is not None and info.tx_sample_rate:
-                buffered_seconds = info.tx_buffered / (info.tx_sample_rate * (info.tx_channels or 1) * 2)
-                start = self.recording.clock() + max(0, buffered_seconds - len(frame.audio) / (2 * _RATE))
-                self.recording.write_output(frame.audio, start, buffered_seconds > len(frame.audio) / (2 * _RATE))
+            self.recording.write_output(frame.audio)
         await self.push_frame(frame, direction)

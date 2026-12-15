@@ -1,5 +1,9 @@
 # Log
 
+- 2026-12-15T11:30:30Z — [порядок офера и подтверждения](/notes/recruiter-speech-overlap.md) дополнительно сопоставлен с третьим звонком (`raw/recruiter-offer-recording-2026-12-15.md`).
+
+- 2026-12-15T11:24:30Z — [поочерёдный ход MCP](/notes/recruiter-speech-overlap.md) и [границы стереозаписи](/notes/conversation-recording-gaps.md) исправлены по двум новым звонкам (`raw/recruiter-turn-boundary-2026-12-15.md`).
+
 - 2026-12-14T14:09:05Z — [приоритет речи собеседника в MCP](/notes/recruiter-speech-overlap.md) по отзыву о перебивании (`raw/recruiter-no-speech-overlap-2026-12-14.md`).
 
 - 2026-12-14T12:38:42Z — [проверены архивные автоответчики Jev](/concepts/jev-intent-classification.md), зафиксированы ограничения (`raw/recruiter-intermediary-archive-check-2026-12-14.md`).
