@@ -1,5 +1,7 @@
 # Log
 
+- 2026-12-15T11:35:51Z — [живая проверка](/notes/recruiter-speech-overlap.md) подтвердила полную реплику после согласия и сохранённую паузу (`raw/recruiter-live-turn-check-2026-12-15.md`).
+
 - 2026-12-15T11:30:30Z — [порядок офера и подтверждения](/notes/recruiter-speech-overlap.md) дополнительно сопоставлен с третьим звонком (`raw/recruiter-offer-recording-2026-12-15.md`).
 
 - 2026-12-15T11:24:30Z — [поочерёдный ход MCP](/notes/recruiter-speech-overlap.md) и [границы стереозаписи](/notes/conversation-recording-gaps.md) исправлены по двум новым звонкам (`raw/recruiter-turn-boundary-2026-12-15.md`).
