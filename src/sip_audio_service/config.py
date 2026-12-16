@@ -40,6 +40,7 @@ class Settings:
     silero_prompt: tuple[str, str] | None = None
     dialog_llm: DialogLLMSettings | None = None
     xiaozhi_credentials: Path | None = None
+    reject_incoming: bool = False
 
 
 def _optional_url(value: Any, name: str, scheme: str, secure: str) -> str | None:
@@ -231,6 +232,9 @@ def load_settings(path: str | Path) -> Settings:
     user = sip.get("user", "audio")
     host = sip.get("host", "127.0.0.1")
     net_interface = sip.get("net_interface")
+    reject_incoming = sip.get("reject_incoming", False)
+    if not isinstance(reject_incoming, bool):
+        raise ValueError("sip.reject_incoming must be a boolean")
     if not isinstance(user, str) or not user.strip():
         raise ValueError("sip.user must be a non-empty string")
     if not isinstance(host, str) or not host.strip():
@@ -308,8 +312,9 @@ def load_settings(path: str | Path) -> Settings:
         silero_prompt=(silero_url, prompt_text) if silero_url is not None else None,
         dialog_llm=dialog_llm,
         xiaozhi_credentials=xiaozhi_credentials,
+        reject_incoming=reject_incoming,
     )
-    if settings.silero_prompt is None and settings.xiaozhi_credentials is None:
+    if not reject_incoming and settings.silero_prompt is None and settings.xiaozhi_credentials is None:
         _validate_prompt(settings.prompt_file)
     _validate_output_directory(settings.output_directory)
     return settings

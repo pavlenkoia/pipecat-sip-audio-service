@@ -1,14 +1,25 @@
 #!/bin/sh
 set -eu
 cd /home/pav/projects/pipecat-sip-audio-service
+command=call2
+call_config=config.xiaozhi.yaml
+if [ "${1:-}" = '--reminder' ]; then
+    shift
+    command=call
+    call_config=config.reminder.yaml
+fi
 if [ "$#" -ne 1 ]; then
-    echo 'Использование: call2 <номер>' >&2
+    echo "Использование: $command <номер>" >&2
     exit 2
 fi
 if [ "$1" = '--help' ] || [ "$1" = '-h' ]; then
-    echo 'Использование: call2 <номер>'
-    echo 'Разговор с Xiaozhi: дождитесь окончания ответа перед новой репликой.'
-    echo 'Аудио передаётся в официальное облако. После звонка возвращается прежний сценарий call.'
+    echo "Использование: $command <номер>"
+    if [ "$command" = call ]; then
+        echo 'Тестовое напоминание о встрече. WAV и приватная диагностика сохраняются в data/calls.'
+    else
+        echo 'Разговор с Xiaozhi: дождитесь окончания ответа перед новой репликой.'
+        echo 'Аудио передаётся в официальное облако.'
+    fi
     exit 0
 fi
 number=${1#+}
@@ -47,7 +58,7 @@ trap 'exit 143' TERM
 backup=$(mktemp /home/pav/.config/sip-audio-service/call2-backup.XXXXXX)
 cp -p "$config" "$backup"
 restore=1
-cp /home/pav/.config/sip-audio-service/config.xiaozhi.yaml "$config"
+cp "/home/pav/.config/sip-audio-service/$call_config" "$config"
 systemctl --user restart sip-audio.service
 .venv/bin/python - <<'PY'
 import time

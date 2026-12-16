@@ -419,7 +419,8 @@ def test_direct_call_record_replay(tmp_path, stt_endpoint, silero, request):
         media.close()
 
 
-def test_fixed_port_survives_restart(tmp_path):
+@pytest.mark.parametrize("reject", [False, True], ids=["audio", "reject"])
+def test_fixed_port_survives_restart(tmp_path, reject):
     prompt = tmp_path / "prompt.wav"
     with wave.open(str(prompt), "wb") as wav:
         wav.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
@@ -427,7 +428,9 @@ def test_fixed_port_survives_restart(tmp_path):
     config = tmp_path / "service.yaml"
     config.write_text(
         f"sip:\n  user: audio\n  host: 127.0.0.1\n  net_interface: 127.0.0.1\n"
-        f"scenario:\n  prompt_file: {prompt}\noutput:\n  directory: {tmp_path / 'calls'}\n"
+        f"  reject_incoming: {str(reject).lower()}\n"
+        f"scenario:\n  prompt_file: {tmp_path / 'absent.wav' if reject else prompt}\n"
+        f"output:\n  directory: {tmp_path / 'calls'}\n"
     )
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
         client.bind(("127.0.0.1", 0))
@@ -457,6 +460,41 @@ def test_fixed_port_survives_restart(tmp_path):
                     if response.startswith(b"SIP/2.0 200"):
                         break
                 assert response.startswith(b"SIP/2.0 200"), "fixed port did not answer OPTIONS"
+                if reject:
+                    _assert_invites_rejected(client, via, port)
+                    assert not any((tmp_path / 'calls').iterdir())
             finally:
                 process.terminate()
                 assert process.wait(timeout=10) == 0
+
+
+def _assert_invites_rejected(client, via, port):
+    uri = f"sip:audio@127.0.0.1:{port}"
+    sdp = (
+        "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\n"
+        f"c=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio {client.getsockname()[1]} RTP/AVP 8\r\n"
+        "a=rtpmap:8 PCMA/8000\r\n"
+    )
+    client.settimeout(2)
+    try:
+        for _ in range(2):
+            call_id = f"{uuid.uuid4().hex}@127.0.0.1"
+            invite = _request("INVITE", uri, via, call_id, "<sip:audio@127.0.0.1>", 1, sdp)
+            client.sendto(invite, ("127.0.0.1", port))
+            while True:
+                response, _ = client.recvfrom(65535)
+                if call_id.encode() not in response:
+                    continue
+                status = int(response.split(b" ", 2)[1])
+                if status >= 200:
+                    assert status == 486
+                    break
+            ack = invite.split(b"\r\n\r\n", 1)[0].split(b"\r\n")
+            to = next(line for line in response.split(b"\r\n") if line.lower().startswith(b"to:"))
+            ack = [to if line.startswith(b"To:") else line for line in ack
+                   if not line.startswith((b"Content-Length:", b"Content-Type:"))]
+            ack[0] = ack[0].replace(b"INVITE ", b"ACK ", 1)
+            ack = [b"CSeq: 1 ACK" if line.startswith(b"CSeq:") else line for line in ack]
+            client.sendto(b"\r\n".join([*ack, b"Content-Length: 0", b"", b""]), ("127.0.0.1", port))
+    finally:
+        client.settimeout(0.1)

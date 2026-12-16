@@ -35,13 +35,30 @@ async def _wait_for_establishment(connection, closed, shutdown, timeout: float) 
         await asyncio.gather(established, stop, return_exceptions=True)
 
 
+async def _reject_calls(connection: SIPConnection, shutdown: asyncio.Event) -> None:
+    @connection.event_handler("incoming")
+    async def on_incoming(_connection, _data):
+        await connection.reject()
+
+    await connection.connect()
+    try:
+        logger.info("SIP listener started in reject-only mode")
+        await shutdown.wait()
+    finally:
+        await connection.disconnect()
+
+
 async def serve(settings: Settings, shutdown: asyncio.Event) -> None:
-    """Answer sequential calls using the SDK's connection and pipeline lifecycle."""
+    """Reject or answer incoming calls according to the listener's configuration."""
     connection = SIPConnection(
         user=settings.sip_user, domain=settings.sip_host, reg_interval=0,
         transport="udp", net_interface=settings.sip_net_interface,
         max_concurrent_calls=1, audio_codecs=("PCMA/8000/1", "PCMU/8000/1"),
     )
+    if settings.reject_incoming:
+        await _reject_calls(connection, shutdown)
+        return
+
     transport = SIPTransport(connection, SIPParams(
         audio_in_enabled=True, audio_out_enabled=True,
         audio_in_sample_rate=8000, audio_out_sample_rate=8000,
